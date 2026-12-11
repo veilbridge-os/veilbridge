@@ -7,7 +7,9 @@
 // transparently forward LAN traffic into the tunnel interface. With the
 // userspace netstack engine there is no transit forwarding yet — the rendered
 // ruleset is a correct declaration of intent, but the agent's own out-of-tunnel
-// traffic still needs the engine Dialer. Full userspace transit is not built yet.
+// traffic still needs the engine Dialer. Full userspace transit is not built yet;
+// until it is, the OS adapter refuses the marked traffic rather than letting it
+// leave by the uplink.
 package routing
 
 import (

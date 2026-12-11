@@ -406,6 +406,44 @@ func TestActivateUserspaceEngineDoesNotRoute(t *testing.T) {
 	}
 }
 
+// A userspace engine has no interface to send marked traffic into, but the
+// rules still go in: traffic of a rule through the connection is refused.
+// Before, Apply marked it with no rule to catch the mark, and it left
+// directly by the uplink.
+func TestUserspaceEngineStillRefusesMarkedTraffic(t *testing.T) {
+	store := config.NewStore(t.TempDir() + "/config.json")
+	m := newVPNManager(store, &fakeEngine{})
+	rt := &fakeRouter{}
+	m.router = rt
+	if err := m.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if rt.ensured != 1 {
+		t.Fatalf("restore with a userspace engine: ensured=%d, want 1", rt.ensured)
+	}
+	r := newRoutingManager(store)
+	r.ensure = m.ensureRules
+	r.lan = func() ([]string, error) { return nil, errors.New("stop before nft") }
+	_ = r.Apply()
+	if rt.ensured != 2 {
+		t.Errorf("apply with a userspace engine: ensured=%d, want 2", rt.ensured)
+	}
+}
+
+// The adapter as built hands the routing manager the VPN manager's rules,
+// whatever the engine; that Apply ensures them first, other tests check.
+func TestAdapterWiresTheTunnelRulesIntoRouting(t *testing.T) {
+	a := NewWithEngine(t.TempDir()+"/config.json", &fakeEngine{}, "test")
+	rt := &fakeRouter{}
+	a.vpn.router = rt
+	if a.routing.ensure == nil {
+		t.Fatal("the routing manager does not put the tunnel's rules in place")
+	}
+	if err := a.routing.ensure(); err != nil || rt.ensured != 1 {
+		t.Errorf("ensure: err=%v ensured=%d, want the VPN manager's rules", err, rt.ensured)
+	}
+}
+
 // After a restart the rules come back and the node that was active comes up
 // again; before, it stayed down until somebody activated it by hand (D-107).
 func TestRestoreBringsBackTheActiveNode(t *testing.T) {

@@ -18,7 +18,8 @@ Files:
 - `tunnel_route.go` - the active connection in the kernel's routing (#47):
   its own table instead of main, rules ahead of main (the engine's own
   socket bypasses the tunnel; traffic a rule marks takes the table, or is
-  refused when the connection is down; everything else takes the router's
+  refused when the connection is down, and always with the userspace
+  engine, which has no interface to take it; everything else takes the router's
   own networks first, then the connection's networks), all with `ip`, which
   BusyBox provides. The firewall side is shipped by the package into fw4's
   include directory (`packaging/openwrt/usr/share/nftables.d`), into the

@@ -133,9 +133,11 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   a rule sends there leaves by a connection to the internet. When the
   connection is down, traffic a rule sends to it is refused instead of
   quietly leaving by the provider, as with a Keenetic policy that holds one
-  connection. The panel's own screen still says the rules are not in effect;
-  it is redone separately before the release, together with a check of a
-  given address.
+  connection. On a router that runs the connection as a program (no
+  `kmod-tun`), there is nothing to send that traffic into, so it is refused
+  too; before, it left by the provider. The panel's own screen still says the
+  rules are not in effect; it is redone separately before the release,
+  together with a check of a given address.
 - **The tunnel comes back after the panel restarts** (#47). The panel did not
   bring the active node up again when it started, and it restarted on its own
   after a change of the network settings that followed an import or an

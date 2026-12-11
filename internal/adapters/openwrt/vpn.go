@@ -22,8 +22,9 @@ type vpnManager struct {
 	mu     sync.Mutex
 	store  *config.Store
 	engine vpn.Engine
-	// router routes a kernel engine's interface (#47); nil when the engine
-	// has no interface to route.
+	// router holds the tunnel's routing rules for any engine and routes a
+	// kernel engine's interface (#47). Nil only in tests that do not route:
+	// without it, traffic a rule marks for the tunnel leaves by the uplink.
 	router connectionRouter
 	// up tracks the ID of the node the engine is currently running, "" if down.
 	up string
@@ -239,10 +240,12 @@ func (m *vpnManager) route(allowed []string) error {
 	return m.router.Up(ie.TunName(), allowed)
 }
 
-// ensureRules puts the tunnel's routing rules in place for a kernel engine;
-// a userspace engine has no interface and nothing to route.
+// ensureRules puts the tunnel's routing rules in place, whatever the engine.
+// A userspace engine has no interface to send marked traffic into, so its
+// table stays empty and the refusal answers: without the rules, traffic of a
+// rule "through the connection" was marked and left directly by the uplink.
 func (m *vpnManager) ensureRules() error {
-	if _, ok := m.engine.(vpn.InterfaceEngine); !ok || m.router == nil {
+	if m.router == nil {
 		return nil
 	}
 	return m.router.Ensure()
@@ -265,10 +268,8 @@ func (m *vpnManager) unroute() {
 // not wait for it to start serving.
 func (m *vpnManager) Restore() error {
 	var err error
-	if _, ok := m.engine.(vpn.InterfaceEngine); ok && m.router != nil {
-		if e := m.router.Ensure(); e != nil {
-			err = fmt.Errorf("openwrt: tunnel rules: %w", e)
-		}
+	if e := m.ensureRules(); e != nil {
+		err = fmt.Errorf("openwrt: tunnel rules: %w", e)
 	}
 	doc, lerr := m.store.Load()
 	if lerr != nil {

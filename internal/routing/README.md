@@ -16,4 +16,6 @@ on OpenWrt, the connection's own routing table and rules
 
 Engine caveat: with the kernel engine LAN traffic is forwarded into the
 tunnel's interface; with the userspace netstack engine the ruleset is a
-correct declaration but userspace transit forwarding is not built yet. See the architecture notes in CONTRIBUTING.md
+correct declaration but userspace transit forwarding is not built yet, so the
+adapter refuses the marked traffic instead of letting it leave by the uplink.
+See the architecture notes in CONTRIBUTING.md

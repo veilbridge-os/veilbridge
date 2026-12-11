@@ -26,7 +26,7 @@ type routingManager struct {
 	attempt func() error
 	// ensure puts the tunnel's routing rules in place, the refusal included.
 	// Marking without them sends marked traffic out by the uplink, so Apply
-	// marks nothing unless it succeeds (#47). Nil: no tunnel interface.
+	// marks nothing unless it succeeds (#47). Nil in tests that do not route.
 	ensure func() error
 }
 
