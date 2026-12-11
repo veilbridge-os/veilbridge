@@ -135,9 +135,10 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   quietly leaving by the provider, as with a Keenetic policy that holds one
   connection. On a router that runs the connection as a program (no
   `kmod-tun`), there is nothing to send that traffic into, so it is refused
-  too; before, it left by the provider. The panel's own screen still says the
-  rules are not in effect; it is redone separately before the release,
-  together with a check of a given address.
+  too; before, it left by the provider. This works on OpenWrt 23.05 with
+  BusyBox `ip` as well. The panel's own screen still says the rules are not
+  in effect; it is redone separately before the release, together with a
+  check of a given address.
 - **The tunnel comes back after the panel restarts** (#47). The panel did not
   bring the active node up again when it started, and it restarted on its own
   after a change of the network settings that followed an import or an

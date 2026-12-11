@@ -32,6 +32,9 @@ type fakeKernelRules struct {
 	f      *fakeRunner
 	rules  map[string]map[string]string // family → priority → "from all …"
 	refuse map[string]bool
+	// hideV6Unreachable is BusyBox ip on 23.05: "route show table 148"
+	// leaves the IPv6 unreachable route out; "table all" lists it.
+	hideV6Unreachable bool
 }
 
 func (k *fakeKernelRules) run(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -64,9 +67,21 @@ func (k *fakeKernelRules) run(ctx context.Context, name string, args ...string) 
 	case strings.HasPrefix(line, fam+" route replace unreachable default table "+refuseTable):
 		k.refuse[fam] = true
 	case strings.HasPrefix(line, fam+" route show table "+refuseTable) && len(out) == 0:
-		if k.refuse[fam] {
+		if k.refuse[fam] && !(k.hideV6Unreachable && fam == "-6") {
 			return []byte("unreachable default\n"), nil
 		}
+	case line == fam+" route show table all" && len(out) == 0:
+		// None of these is the refusal: another table's, a network rather
+		// than the default, another type, a 148 that is not the table.
+		all := "default via 192.0.2.1 dev eth1 \n" +
+			"unreachable default dev lo table 200  metric 1024 \n" +
+			"unreachable 2001:db8::/32 dev lo table 148  metric 1024 \n" +
+			"blackhole default dev lo table 148  metric 1024 \n" +
+			"unreachable default dev lo table 201  metric 148 \n"
+		if k.refuse[fam] {
+			all += "unreachable default dev lo table 148  metric 1024 \n"
+		}
+		return []byte(all), nil
 	}
 	return out, nil
 }
@@ -786,4 +801,29 @@ type fakeRouterHook struct {
 func (r *fakeRouterHook) Up(dev string, allowed []string) error {
 	r.onUp()
 	return r.fakeRouter.Up(dev, allowed)
+}
+
+// On OpenWrt 23.05 BusyBox ip does not show IPv6 unreachable routes for one
+// table, though the kernel has them (measured on the VM, 11.12.2026). The
+// rules must still read as in place there: before, every apply failed, the
+// temporary hold stayed, and nothing was marked at all.
+func TestTunnelRouterFindsTheIPv6RefusalOnBusyBox2305(t *testing.T) {
+	f := newFakeRunner()
+	k := &fakeKernelRules{f: f, rules: map[string]map[string]string{}, refuse: map[string]bool{}, hideV6Unreachable: true}
+	r := newTunnelRouter(k.run)
+	r.hasIPv6 = func() bool { return true }
+	if err := r.Ensure(); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	if _, ok := k.rules["-6"][prioHold]; ok {
+		t.Error("the temporary hold stayed on IPv6")
+	}
+	if !r.inPlace("-6", r.wantRules()) {
+		t.Error("the IPv6 rules do not read as in place")
+	}
+	// A refusing table that is really empty must still read as missing.
+	k.refuse["-6"] = false
+	if r.inPlace("-6", r.wantRules()) {
+		t.Error("an empty IPv6 refusing table reads as in place")
+	}
 }

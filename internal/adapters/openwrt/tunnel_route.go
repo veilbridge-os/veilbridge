@@ -163,8 +163,38 @@ func (r *tunnelRouter) inPlace(f string, want [][]string) bool {
 			return false
 		}
 	}
-	routes, err := r.ip(f, "route", "show", "table", refuseTable)
-	return err == nil && strings.Contains(string(routes), "unreachable default")
+	return r.refuseInPlace(f)
+}
+
+// refuseInPlace reports whether the refusing table holds its unreachable
+// default route. BusyBox ip on OpenWrt 23.05 lists no IPv6 route of a table
+// other than main for "route show table N", and "route flush table N" removes
+// none, while the kernel has them (measured on the x86-64 VM, 11.12.2026), so
+// the whole listing is the fallback. It knows the table by number: a name
+// given to 148 in /etc/iproute2/rt_tables would be printed instead. The
+// tunnel's own table (147) is emptied anyway when the engine takes its
+// interface down: its routes go with it.
+func (r *tunnelRouter) refuseInPlace(f string) bool {
+	if routes, err := r.ip(f, "route", "show", "table", refuseTable); err == nil &&
+		strings.Contains(string(routes), "unreachable default") {
+		return true
+	}
+	all, err := r.ip(f, "route", "show", "table", "all")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(all), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "unreachable" || fields[1] != "default" {
+			continue
+		}
+		for i := 2; i+1 < len(fields); i++ {
+			if fields[i] == "table" && fields[i+1] == refuseTable {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // rebuild replaces the rules under a hold: marked traffic is refused from

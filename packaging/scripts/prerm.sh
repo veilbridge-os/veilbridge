@@ -42,6 +42,10 @@ if [ "${1:-remove}" != "upgrade" ]; then
 		done
 		ip $fam route flush table 147 >/dev/null 2>&1 || true
 		ip $fam route flush table 148 >/dev/null 2>&1 || true
+		# BusyBox ip on 23.05 flushes no IPv6 route of a table other than
+		# main (measured on the VM); deleting the refusal by name does. The
+		# tunnel's routes in 147 went with its interface when the service stopped.
+		ip $fam route del unreachable default table 148 >/dev/null 2>&1 || true
 	done
 	nft delete table inet veilbridge >/dev/null 2>&1 || true
 fi
