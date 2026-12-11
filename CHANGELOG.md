@@ -139,6 +139,11 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   BusyBox `ip` as well. The panel's own screen still says the rules are not
   in effect; it is redone separately before the release, together with a
   check of a given address.
+- **Routing rules apply when one network is inside another with the same
+  target** (#47): "everything through the tunnel" together with one network
+  through it, or the same network twice, made the router refuse the whole set
+  of rules. The inner network changes nothing, so it is left out of what the
+  router is given.
 - **The tunnel comes back after the panel restarts** (#47). The panel did not
   bring the active node up again when it started, and it restarted on its own
   after a change of the network settings that followed an import or an

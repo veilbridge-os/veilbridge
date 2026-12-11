@@ -74,8 +74,10 @@ func TestRenderEmpty(t *testing.T) {
 
 func TestRenderDeterministic(t *testing.T) {
 	rules := []core.RouteRule{
-		{ID: "1", Kind: core.RuleSubnet, Value: "10.0.0.0/8", Target: core.TargetTunnel},
-		{ID: "2", Kind: core.RuleSubnet, Value: "10.1.0.0/16", Target: core.TargetTunnel},
+		// Disjoint and of one length: a network inside another would be
+		// left out, and the order would then prove nothing.
+		{ID: "1", Kind: core.RuleSubnet, Value: "198.51.100.0/24", Target: core.TargetTunnel},
+		{ID: "2", Kind: core.RuleSubnet, Value: "192.0.2.0/24", Target: core.TargetTunnel},
 	}
 	a, _ := routing.Generator{Ingress: []string{"br-lan"}}.Render(rules)
 	// Reversed input must yield identical output (sorted internally).
@@ -146,5 +148,40 @@ func TestRenderRefusesWithoutTheLocalNetwork(t *testing.T) {
 		if _, err := (routing.Generator{Ingress: []string{bad}}).Render(rules); err == nil {
 			t.Errorf("interface name %q accepted", bad)
 		}
+	}
+}
+
+// nft refuses overlapping elements in an interval set, so a network inside
+// another one of the same target, or the same network twice, failed the
+// whole apply (measured on 23.05: "conflicting intervals specified"). Only the
+// outer network goes in; marking is the same. Host bits are masked off.
+func TestRenderOverlappingNetworksOfOneTarget(t *testing.T) {
+	rules := []core.RouteRule{
+		{ID: "1", Kind: core.RuleSubnet, Value: "0.0.0.0/0", Target: core.TargetTunnel},
+		{ID: "2", Kind: core.RuleSubnet, Value: "192.0.2.0/24", Target: core.TargetTunnel},
+		{ID: "3", Kind: core.RuleSubnet, Value: "198.51.100.7/24", Target: core.TargetDirect},
+		{ID: "4", Kind: core.RuleSubnet, Value: "198.51.100.0/24", Target: core.TargetDirect},
+		{ID: "5", Kind: core.RuleSubnet, Value: "203.0.113.0/25", Target: core.TargetDirect},
+		{ID: "6", Kind: core.RuleSubnet, Value: "2001:db8::/32", Target: core.TargetTunnel},
+		{ID: "7", Kind: core.RuleSubnet, Value: "2001:db8:1::/48", Target: core.TargetTunnel},
+	}
+	script, err := routing.Generator{Ingress: []string{"br-lan"}}.Render(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"set tunnel4 { type ipv4_addr; flags interval; elements = { 0.0.0.0/0 }; }",
+		"set direct4 { type ipv4_addr; flags interval; elements = { 198.51.100.0/24, 203.0.113.0/25 }; }",
+		"set tunnel6 { type ipv6_addr; flags interval; elements = { 2001:db8::/32 }; }",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("missing %q in:\n%s", want, script)
+		}
+	}
+	// A direct network inside a tunnel one is not an overlap within a set:
+	// both stay, and direct is matched first.
+	both, _ := routing.Generator{Ingress: []string{"br-lan"}}.Render(rules[:3])
+	if !strings.Contains(both, "elements = { 198.51.100.0/24 }") || !strings.Contains(both, "elements = { 0.0.0.0/0 }") {
+		t.Errorf("direct exception lost:\n%s", both)
 	}
 }

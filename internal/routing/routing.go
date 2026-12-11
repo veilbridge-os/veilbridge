@@ -15,6 +15,7 @@ package routing
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 
@@ -115,6 +116,7 @@ type domainRule struct {
 // classify validates rules and splits them into nft sets by family and target,
 // plus the domain list. Invalid CIDRs are a hard error (caught before apply).
 func classify(rules []core.RouteRule) (t4, t6, d4, d6 []string, domains []domainRule, err error) {
+	var pt4, pt6, pd4, pd6 []netip.Prefix
 	for _, r := range rules {
 		switch r.Kind {
 		case core.RuleSubnet:
@@ -123,15 +125,15 @@ func classify(rules []core.RouteRule) (t4, t6, d4, d6 []string, domains []domain
 				return nil, nil, nil, nil, nil, fmt.Errorf("routing: bad subnet %q: %w", r.Value, perr)
 			}
 			tunnel := r.Target == core.TargetTunnel
-			switch {
+			switch p = p.Masked(); {
 			case p.Addr().Is4() && tunnel:
-				t4 = append(t4, p.String())
+				pt4 = append(pt4, p)
 			case p.Addr().Is4():
-				d4 = append(d4, p.String())
+				pd4 = append(pd4, p)
 			case tunnel:
-				t6 = append(t6, p.String())
+				pt6 = append(pt6, p)
 			default:
-				d6 = append(d6, p.String())
+				pd6 = append(pd6, p)
 			}
 		case core.RuleDomain:
 			if strings.TrimSpace(r.Value) == "" {
@@ -142,13 +144,31 @@ func classify(rules []core.RouteRule) (t4, t6, d4, d6 []string, domains []domain
 			return nil, nil, nil, nil, nil, fmt.Errorf("routing: unknown rule kind %q", r.Kind)
 		}
 	}
-	// Stable output for deterministic, diffable scripts.
-	sort.Strings(t4)
-	sort.Strings(t6)
-	sort.Strings(d4)
-	sort.Strings(d6)
+	t4, t6, d4, d6 = outermost(pt4), outermost(pt6), outermost(pd4), outermost(pd6)
 	sort.Slice(domains, func(i, j int) bool { return domains[i].Value < domains[j].Value })
 	return t4, t6, d4, d6, domains, nil
+}
+
+// outermost keeps the networks no other one in the list contains, sorted for
+// deterministic, diffable scripts. nft refuses overlapping elements in an
+// interval set ("conflicting intervals specified"), so "everything through
+// the connection" next to one network through it failed the whole apply; a
+// network inside another of the same target changes nothing it marks.
+// Networks either contain one another or are disjoint, so this is all of it.
+func outermost(list []netip.Prefix) []string {
+	sort.Slice(list, func(i, j int) bool { return list[i].Bits() < list[j].Bits() })
+	var kept []netip.Prefix
+	for _, p := range list {
+		if !slices.ContainsFunc(kept, func(k netip.Prefix) bool { return k.Contains(p.Addr()) }) {
+			kept = append(kept, p)
+		}
+	}
+	out := make([]string, 0, len(kept))
+	for _, p := range kept {
+		out = append(out, p.String())
+	}
+	sort.Strings(out)
+	return out
 }
 
 func writeSet(b *strings.Builder, name, typ string, elems []string) {
