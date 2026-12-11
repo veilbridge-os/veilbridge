@@ -5,6 +5,8 @@ package mock
 
 import (
 	"fmt"
+	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -117,6 +119,54 @@ func (m *Routing) SetRules(rules []core.RouteRule) error {
 }
 
 func (m *Routing) Apply() error { return nil }
+
+// demoConnection is the connection the demo's rules go through: up, with a
+// recent handshake, so the screen shows rules in effect.
+var demoConnection = core.RulesConnection{NodeID: "node-nl", Name: "amsterdam", State: core.ConnectionUp, HandshakeAgeSec: 5}
+
+// demoPath answers like a device with a working connection whose table
+// holds the default route: marked traffic goes through it, the rest directly.
+func demoPath(_ netip.Addr, marked bool) (core.ProbeVia, error) {
+	if marked {
+		return core.ProbeViaConnection, nil
+	}
+	return core.ProbeViaDirect, nil
+}
+
+// Status reports every rule as the demo device would: in place, through a
+// working connection.
+func (m *Routing) Status() (core.RulesStatus, error) {
+	rules, _ := m.ListRules()
+	return core.EvaluateRules(rules, demoConnection, core.RoutingState{Marked: true, Applied: rules}, demoPath), nil
+}
+
+// Probe answers from the rules alone, with documentation addresses: what a
+// working device would report.
+func (m *Routing) Probe(target string, port int) (core.RouteProbe, error) {
+	target = strings.TrimSpace(target)
+	addr, err := netip.ParseAddr(target)
+	if err != nil {
+		if target == "" || strings.ContainsAny(target, " \t/") {
+			return core.RouteProbe{}, core.Refuse("target", fmt.Errorf("%q is not an address or a name", target))
+		}
+		// A name: the demo resolves every one to the same address.
+		addr = netip.MustParseAddr("192.0.2.10")
+	}
+	if port == 0 {
+		port = 443
+	}
+	rules, _ := m.ListRules()
+	out := core.RouteProbe{Target: target, Address: addr.String(), Port: port, Answered: true, LatencyMs: 42,
+		Via: core.ProbeViaDirect, EgressIP: "198.51.100.1"}
+	if r := core.MatchRule(addr, rules); r != nil {
+		rule := *r
+		out.Rule = &rule
+		if r.Target == core.TargetTunnel {
+			out.Via, out.Connection, out.EgressIP = core.ProbeViaConnection, demoConnection.Name, "203.0.113.20"
+		}
+	}
+	return out, nil
+}
 
 // System is a core.SystemManager returning canned data. ProbePath reports the
 // expected path as the actual one (always OK) — enough to exercise the API.

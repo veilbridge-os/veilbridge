@@ -44,6 +44,11 @@ type RoutingManager interface {
 	SetRules(rules []RouteRule) error
 	// Apply renders the current rule set to the OS. Idempotent.
 	Apply() error
+	// Status gives every rule its state on the device (#47).
+	Status() (RulesStatus, error)
+	// Probe answers where traffic of a device on the network to target
+	// goes, and whether it answers on port (443 when 0). See D-83.
+	Probe(target string, port int) (RouteProbe, error)
 }
 
 // SystemManager exposes the dashboard snapshot, path probing, and diagnostics.

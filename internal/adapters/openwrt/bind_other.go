@@ -15,3 +15,8 @@ func bindToDevice(string) func(network, address string, c syscall.RawConn) error
 func bindToTunnel(string) func(network, address string, c syscall.RawConn) error {
 	return func(string, string, syscall.RawConn) error { return nil }
 }
+
+// markSocket is a no-op off Linux, like bindToDevice.
+func markSocket(int) func(network, address string, c syscall.RawConn) error {
+	return func(string, string, syscall.RawConn) error { return nil }
+}

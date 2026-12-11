@@ -349,9 +349,12 @@ type fakeRouter struct {
 	allowed []string
 	downs   int
 	upErr   error
+	// verifyErr is what Verify reports.
+	verifyErr error
 }
 
 func (r *fakeRouter) Ensure() error { r.ensured++; return nil }
+func (r *fakeRouter) Verify() error { return r.verifyErr }
 func (r *fakeRouter) Up(dev string, allowed []string) error {
 	if r.upErr != nil {
 		return r.upErr
@@ -448,7 +451,14 @@ func TestUserspaceEngineStillRefusesMarkedTraffic(t *testing.T) {
 // The adapter as built hands the routing manager the VPN manager's rules,
 // whatever the engine; that Apply ensures them first, other tests check.
 func TestAdapterWiresTheTunnelRulesIntoRouting(t *testing.T) {
+	// Not the machine's own /tmp file: reading it back would run nft here.
+	saved := appliedStatePath
+	appliedStatePath = t.TempDir() + "/routing.json"
+	t.Cleanup(func() { appliedStatePath = saved })
 	a := NewWithEngine(t.TempDir()+"/config.json", &fakeEngine{}, "test")
+	if a.routing.statePath != appliedStatePath {
+		t.Errorf("the applied set is kept at %q, want %q", a.routing.statePath, appliedStatePath)
+	}
 	rt := &fakeRouter{}
 	a.vpn.router = rt
 	if a.routing.ensure == nil {
@@ -825,5 +835,35 @@ func TestTunnelRouterFindsTheIPv6RefusalOnBusyBox2305(t *testing.T) {
 	k.refuse["-6"] = false
 	if r.inPlace("-6", r.wantRules()) {
 		t.Error("an empty IPv6 refusing table reads as in place")
+	}
+}
+
+// Verify reads the rules from the kernel for the rules screen: in place on
+// both families (BusyBox 23.05 included), and not when the refusing table is
+// empty, a rule is gone, or a temporary hold was left behind.
+func TestTunnelRouterVerify(t *testing.T) {
+	f := newFakeRunner()
+	k := &fakeKernelRules{f: f, rules: map[string]map[string]string{}, refuse: map[string]bool{}, hideV6Unreachable: true}
+	r := newTunnelRouter(k.run)
+	r.hasIPv6 = func() bool { return true }
+	if err := r.Ensure(); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	if err := r.Verify(); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	k.rules["-6"][prioHold] = "from all fwmark 0x40000000/0x40000000 unreachable"
+	if err := r.Verify(); err == nil {
+		t.Error("a hold left behind verified")
+	}
+	delete(k.rules["-6"], prioHold)
+	delete(k.rules["-4"], "30101")
+	if err := r.Verify(); err == nil {
+		t.Error("a missing rule verified")
+	}
+	_ = r.Ensure()
+	k.refuse["-6"] = false
+	if err := r.Verify(); err == nil {
+		t.Error("an empty IPv6 refusing table verified")
 	}
 }

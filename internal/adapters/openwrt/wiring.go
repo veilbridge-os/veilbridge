@@ -52,6 +52,29 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 	r := newRoutingManager(store)
 	r.lan = n.lanDevices
 	r.ensure = v.ensureRules
+	r.verify = v.verifyRules
+	r.marking = func() error { return nftTableInPlace(runCommand) }
+	r.refusal = v.routingRefusal
+	r.conn = v.rulesConnection
+	pr := newRouteProber()
+	pr.tunnel = func() (string, string, string) {
+		dev := v.activeTunName()
+		if dev == "" {
+			return "", "", ""
+		}
+		c := v.connectionName()
+		return dev, c.NodeID, c.Name
+	}
+	pr.egressTunnel = func() string {
+		if dev := v.activeTunName(); dev != "" {
+			return s.egressViaInterface(dev)
+		}
+		return ""
+	}
+	pr.egressDirect = s.cachedEgress
+	r.probe = pr
+	r.statePath = appliedStatePath
+	r.loadApplied()
 	return &Adapter{
 		vpn:      v,
 		routing:  r,

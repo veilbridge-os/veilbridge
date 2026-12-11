@@ -53,6 +53,12 @@ Layout:
   are staged for the confirmation window; `WiFiGuest` in the status says its
   state, whether it is on the air now, and why guests could not be kept from
   the home network when that is so (`blocked`).
+- `rules.go` — a routing rule's state on the device (#47): `EvaluateRules`
+  takes the set in place, the connection's facts and a `PathLookup` (the
+  device's own routing decision for one address) and says what each rule
+  does, from the answers for a few addresses of its network; `MatchRule` is
+  which rule decides an address. `RouteProbe` is the answer to "where does
+  this address go".
 - `refusal.go` — `FieldError` / `Refuse`: a refusal that names the request
   field it is about, returned by the API as `errors[].location`.
 - `capabilities.go` — what a device can do, and why not when it cannot. The

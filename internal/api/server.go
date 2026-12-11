@@ -215,6 +215,18 @@ func (s *Server) register() {
 		OperationID: "applyRoutes", Method: http.MethodPost, Path: "/routes/apply",
 		Summary: "Apply the rule set to the OS", Tags: []string{"routes"}, Middlewares: authed, Security: authSec,
 	}, s.applyRoutes)
+	huma.Register(s.api, huma.Operation{
+		OperationID: "routesStatus", Method: http.MethodGet, Path: "/routes/status",
+		Summary:     "Routing rules with their state on the device",
+		Description: "Every rule with what it does right now: in effect; blocked (its traffic is refused, not sent directly) because the connection is down, none is chosen, its networks do not take these addresses, or the device cannot route into it; overridden by another rule or by the connection's own networks; partly; waiting for DNS filtering (domain rules); saved and not applied yet; or refused when the device cannot answer. The state of a rule in place is where the device's routing sends a device's packet to a few addresses of its network (listed in paths). What is wrong with the routing as a whole is in refusal and error, once.",
+		Tags:        []string{"routes"}, Middlewares: authed, Security: authSec,
+	}, s.routesStatus)
+	huma.Register(s.api, huma.Operation{
+		OperationID: "probeRoute", Method: http.MethodPost, Path: "/routes/probe",
+		Summary:     "Where a device's traffic to an address goes",
+		Description: "The path the device's kernel picks for a packet from the local network to the address (marked the way the rules in place mark it): through the connection, directly, or blocked; the public address it leaves with; and whether the address answered on the port (the attempt is made from the router itself).",
+		Tags:        []string{"routes"}, Middlewares: authed, Security: authSec,
+	}, s.probeRoute)
 
 	// --- apply transaction (M1.3) ---
 	huma.Register(s.api, huma.Operation{
@@ -1039,6 +1051,30 @@ func changesOutput(changes []core.ConfigChange) *ChangesOutput {
 		}
 	}
 	return out
+}
+
+func (s *Server) routesStatus(ctx context.Context, _ *struct{}) (*RulesStatusOutput, error) {
+	st, err := s.adapter.Routing().Status()
+	if err != nil {
+		return nil, huma.Error500InternalServerError("routing status", err)
+	}
+	return &RulesStatusOutput{Body: st}, nil
+}
+
+func (s *Server) probeRoute(ctx context.Context, in *RouteProbeInput) (*RouteProbeOutput, error) {
+	p, err := s.adapter.Routing().Probe(in.Body.Target, in.Body.Port)
+	var fe *core.FieldError
+	switch {
+	case errors.Is(err, core.ErrNotImplemented):
+		return nil, huma.Error501NotImplemented("probe route", err)
+	case errors.As(err, &fe):
+		// The address or port typed in: answered at its field (#28).
+		return nil, refusal(err)
+	case err != nil:
+		// The device could not look the path up: not the request's fault.
+		return nil, huma.Error502BadGateway("probe route", err)
+	}
+	return &RouteProbeOutput{Body: p}, nil
 }
 
 func (s *Server) probePath(ctx context.Context, in *ProbeInput) (*ProbeOutput, error) {

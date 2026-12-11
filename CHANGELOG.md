@@ -108,6 +108,25 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   later outside the panel is named on the card. A guest network made by hand
   in LuCI is shown as it is and left alone. API: `guest` in `GET /wifi`, and
   `POST`/`PUT`/`DELETE /wifi/guest`.
+- **What each routing rule does now, and where an address goes, in the API**
+  (#47, for the rules screen): `GET /api/v1/routes/status` gives every rule
+  its state as the router has it: through the connection, directly, refused
+  (blocked) because the connection is down or none is chosen, taken by
+  another rule, partly, or waiting to be applied. For a rule in place, the
+  panel asks the router's own routing where a device's packet to a few
+  addresses of the rule's network goes, marked the way the rules mark it
+  (listed in the answer); the state is that answer, so the connection's own
+  networks and routing policies by incoming interface or source are in it.
+  Not in it: marks other packages put on the same packet (mwan3, pbr) and the
+  firewall, which the routing question does not go through. What is wrong with
+  the routing as a whole (the router cannot route into the connection, the
+  rules were removed by something else) is said once, above the list, while
+  each rule shows what the router does meanwhile. The connection is described
+  by facts: chosen, running, when it last heard its server.
+  `POST /api/v1/routes/probe` checks one address or name: which rule decides
+  it, where the router sends a device's packet to it (through the connection,
+  directly, or refused), and, trying it from the router itself, the address
+  it leaves with and whether it answered on a port.
 
 ### Changed
 - The local network screen no longer lists the devices: it shows how many are

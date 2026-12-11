@@ -28,6 +28,9 @@ type vpnManager struct {
 	router connectionRouter
 	// up tracks the ID of the node the engine is currently running, "" if down.
 	up string
+	// upNets are the networks routed into the running connection's table,
+	// shown on the rules screen (#47).
+	upNets []string
 	// retry is how long bringBack waits between attempts; tests shorten it.
 	retry time.Duration
 }
@@ -35,6 +38,7 @@ type vpnManager struct {
 // connectionRouter is what vpnManager needs from tunnelRouter; tests fake it.
 type connectionRouter interface {
 	Ensure() error
+	Verify() error
 	Up(dev string, allowed []string) error
 	Down() error
 }
@@ -159,6 +163,7 @@ func (m *vpnManager) activateLocked(id string) error {
 		return fmt.Errorf("openwrt: activate %q: route the tunnel: %w", id, err)
 	}
 	m.up = id
+	m.upNets = connectionNetworks(m.engine, cfg.AllowedIPs)
 	// Save only the choice, on a fresh read: bringing the tunnel up can take
 	// a while (DNS, routing), and writing back the document read before it
 	// would undo whatever else was saved meanwhile (rules, device names).
@@ -249,6 +254,104 @@ func (m *vpnManager) ensureRules() error {
 		return nil
 	}
 	return m.router.Ensure()
+}
+
+// verifyRules checks on the device that the tunnel's routing is in place,
+// whatever the engine: ensureRules puts it in place for any.
+func (m *vpnManager) verifyRules() error {
+	if m.router == nil {
+		return nil
+	}
+	return m.router.Verify()
+}
+
+// errNoInterface: a userspace engine has no interface the kernel could route
+// the devices' traffic into, so rules through the connection cannot work.
+var errNoInterface = errors.New("openwrt: the connection runs as a program without a kernel interface, so the devices' traffic cannot be sent into it")
+
+// routingRefusal is why rules through the connection cannot work with this
+// engine at all, or nil.
+func (m *vpnManager) routingRefusal() error {
+	if _, ok := m.engine.(vpn.InterfaceEngine); !ok {
+		return errNoInterface
+	}
+	return nil
+}
+
+// rulesConnection describes the connection rules "through the connection"
+// use: the one running, or the one chosen and being brought back.
+func (m *vpnManager) rulesConnection() core.RulesConnection {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := core.RulesConnection{State: core.ConnectionNone, HandshakeAgeSec: -1}
+	doc, err := m.store.Load()
+	if err != nil {
+		c.Detail = err.Error()
+		return c
+	}
+	id := doc.Settings.ActiveNodeID
+	if m.up != "" {
+		id = m.up
+	}
+	if id == "" {
+		return c
+	}
+	c.NodeID, c.State = id, core.ConnectionDown
+	for _, n := range doc.Nodes {
+		if n.ID == id {
+			c.Name = n.Name
+		}
+	}
+	if m.up != id {
+		return c
+	}
+	// Running. Whether it carries traffic is the kernel's answer per rule
+	// and the handshake's age here, not a verdict of the panel's.
+	c.State, c.Networks = core.ConnectionUp, m.upNets
+	s, err := m.engine.Stats()
+	if err != nil {
+		c.Detail = err.Error()
+		return c
+	}
+	c.HandshakeAgeSec = int64(s.HandshakeAgeSec)
+	return c
+}
+
+// connectionName names the running connection without asking the engine for
+// its statistics: the probe needs the name only.
+func (m *vpnManager) connectionName() core.RulesConnection {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := core.RulesConnection{NodeID: m.up}
+	if m.up == "" {
+		return c
+	}
+	if doc, err := m.store.Load(); err == nil {
+		for _, n := range doc.Nodes {
+			if n.ID == m.up {
+				c.Name = n.Name
+			}
+		}
+	}
+	return c
+}
+
+// connectionNetworks are the networks a kernel connection's table holds, as
+// tunnelRouter.Up writes them (two halves become a default route). A
+// userspace engine routes nothing.
+func connectionNetworks(engine vpn.Engine, allowed []string) []string {
+	if _, ok := engine.(vpn.InterfaceEngine); !ok {
+		return nil
+	}
+	if len(allowed) == 0 {
+		allowed = []string{"0.0.0.0/0", "::/0"}
+	}
+	prefixes, _ := tunnelPrefixes(allowed)
+	out := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		out = append(out, p.String())
+	}
+	return out
 }
 
 func (m *vpnManager) unroute() {

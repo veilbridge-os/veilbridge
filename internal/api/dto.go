@@ -232,6 +232,24 @@ type ChangesOutput struct {
 	}
 }
 
+// RulesStatusOutput is the rules screen in one answer: every rule with its
+// state on the device, and the connection rules through it use (#47).
+type RulesStatusOutput struct {
+	Body core.RulesStatus
+}
+
+// RouteProbeInput asks where a device's traffic to an address goes (D-83).
+type RouteProbeInput struct {
+	Body struct {
+		Target string `json:"target" maxLength:"255" doc:"Address or name, usually one from a rule"`
+		Port   int    `json:"port,omitempty" minimum:"0" maximum:"65535" doc:"TCP port to try; 0 or absent means 443"`
+	}
+}
+
+type RouteProbeOutput struct {
+	Body core.RouteProbe
+}
+
 type ProbeInput struct {
 	Body struct {
 		Target      string      `json:"target" doc:"Domain or IP to test"`

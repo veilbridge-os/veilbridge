@@ -3,9 +3,11 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/veilbridge-os/veilbridge/internal/api"
@@ -445,5 +447,105 @@ func TestStaticRoutesEndpoint(t *testing.T) {
 	put.Body.Close()
 	if put.StatusCode != http.StatusNotImplemented {
 		t.Errorf("staging on the demo adapter = %d, want 501", put.StatusCode)
+	}
+}
+
+// The rules screen reads every rule with its state, and probes an address
+// (#47, D-83). The mock reports a working connection, so a rule through it is
+// in effect, a direct exception names the rule it carves out of, and a
+// domain rule waits for DNS filtering.
+func TestRoutesStatusAndProbe(t *testing.T) {
+	_, base := setup(t)
+	tok := login(t, base)
+	for _, r := range []map[string]string{
+		{"kind": "subnet", "value": "192.0.2.0/24", "target": "tunnel"},
+		{"kind": "subnet", "value": "192.0.2.128/25", "target": "direct"},
+		{"kind": "domain", "value": "news.example", "target": "tunnel"},
+	} {
+		resp := do(t, http.MethodPost, base+"/routes", tok, r)
+		resp.Body.Close()
+		if resp.StatusCode != 201 {
+			t.Fatalf("add %v: %d", r, resp.StatusCode)
+		}
+	}
+
+	resp := do(t, http.MethodGet, base+"/routes/status", tok, nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status: %d", resp.StatusCode)
+	}
+	var st struct {
+		Connection struct {
+			State string `json:"state"`
+			Name  string `json:"name"`
+		} `json:"connection"`
+		Rules []struct {
+			ID        string   `json:"id"`
+			Value     string   `json:"value"`
+			State     string   `json:"state"`
+			Overrides []string `json:"overrides"`
+			Paths     []struct {
+				Address string `json:"address"`
+				Via     string `json:"via"`
+			} `json:"paths"`
+		} `json:"rules"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Connection.State != "up" || st.Connection.Name == "" || len(st.Rules) != 3 {
+		t.Fatalf("status %+v", st)
+	}
+	// The direct exception takes the upper half of the network: the device
+	// sends its first address through the connection and its last directly.
+	want := map[string]string{"192.0.2.0/24": "partly", "192.0.2.128/25": "active", "news.example": "pending"}
+	for _, r := range st.Rules {
+		if r.State != want[r.Value] {
+			t.Errorf("%s: %s, want %s", r.Value, r.State, want[r.Value])
+		}
+		if r.Value == "192.0.2.0/24" && (len(r.Paths) != 3 || r.Paths[0].Via != "connection" || r.Paths[2].Via != "direct") {
+			t.Errorf("paths %+v", r.Paths)
+		}
+		if r.Value == "192.0.2.128/25" && (len(r.Overrides) != 1 || r.Overrides[0] != st.Rules[0].ID) {
+			t.Errorf("the direct exception overrides %v", r.Overrides)
+		}
+	}
+
+	resp2 := do(t, http.MethodPost, base+"/routes/probe", tok, map[string]any{"target": "192.0.2.10"})
+	defer resp2.Body.Close()
+	var p struct {
+		Via        string `json:"via"`
+		Connection string `json:"connection"`
+		Port       int    `json:"port"`
+		Rule       *struct {
+			Value string `json:"value"`
+		} `json:"rule"`
+	}
+	if err := json.NewDecoder(resp2.Body).Decode(&p); err != nil || resp2.StatusCode != 200 {
+		t.Fatalf("probe: %d %v", resp2.StatusCode, err)
+	}
+	if p.Via != "connection" || p.Connection == "" || p.Port != 443 || p.Rule == nil || p.Rule.Value != "192.0.2.0/24" {
+		t.Errorf("probe %+v", p)
+	}
+
+	// Not an address nor a name: refused at the field.
+	resp5 := do(t, http.MethodPost, base+"/routes/probe", tok, map[string]any{"target": "a b"})
+	body5, _ := io.ReadAll(resp5.Body)
+	resp5.Body.Close()
+	if resp5.StatusCode != 400 || !strings.Contains(string(body5), "body.target") {
+		t.Errorf("target %q: %d %s, want 400 at body.target", "a b", resp5.StatusCode, body5)
+	}
+
+	// A port out of range is refused by the schema.
+	resp3 := do(t, http.MethodPost, base+"/routes/probe", tok, map[string]any{"target": "192.0.2.10", "port": 70000})
+	resp3.Body.Close()
+	if resp3.StatusCode != 422 {
+		t.Errorf("port 70000: %d, want 422", resp3.StatusCode)
+	}
+	// Both need a login.
+	resp4 := do(t, http.MethodGet, base+"/routes/status", "", nil)
+	resp4.Body.Close()
+	if resp4.StatusCode != 401 {
+		t.Errorf("status without a login: %d", resp4.StatusCode)
 	}
 }

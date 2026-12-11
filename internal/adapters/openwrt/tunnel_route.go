@@ -197,6 +197,25 @@ func (r *tunnelRouter) refuseInPlace(f string) bool {
 	return false
 }
 
+// Verify reports whether the rules and the refusing table are in place now,
+// read from the kernel: the rules screen states what the device does, not
+// what the panel last asked of it.
+func (r *tunnelRouter) Verify() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, f := range r.families() {
+		if !r.inPlace(f, r.wantRules()) {
+			return fmt.Errorf("the tunnel's routing rules (%s) are not in place", f)
+		}
+		// A hold left behind refuses all marked traffic while the rules
+		// below it read as in place.
+		if out, err := r.ip(f, "rule", "show"); err != nil || holdsPriority(string(out), prioHold) {
+			return fmt.Errorf("the temporary hold (%s, priority %s) is still in place; marked traffic is refused", f, prioHold)
+		}
+	}
+	return nil
+}
+
 // rebuild replaces the rules under a hold: marked traffic is refused from
 // before the first rule goes until the new set is verified in place. Without
 // the hold nothing is touched; if the new set does not verify, the hold stays
@@ -376,6 +395,10 @@ func tunnelPrefixes(allowed []string) ([]netip.Prefix, []error) {
 	return out, errs
 }
 
+// errNoLANZone is the device's refusal to route into the tunnel at all; the
+// rules screen says it once, above the list.
+var errNoLANZone = errors.New("openwrt: routing into the tunnel needs the local network in a firewall zone named \"lan\" (OpenWrt's default), and this router has no such zone with an interface")
+
 // lanDevices names the kernel devices of fw4's "lan" zone: its networks,
 // resolved through netifd, plus devices the zone lists directly. It reads the
 // committed firewall, the one in force: a draft staged in the panel must not
@@ -430,7 +453,7 @@ func (m networkManager) lanDevices() ([]string, error) {
 		// fw4 reloaded, which would also put a pending draft live. So the
 		// panel says what it needs instead of marking traffic nothing lets
 		// into the tunnel.
-		return nil, fmt.Errorf("openwrt: routing into the tunnel needs the local network in a firewall zone named \"lan\" (OpenWrt's default), and this router has no such zone with an interface")
+		return nil, errNoLANZone
 	}
 	return devices, nil
 }

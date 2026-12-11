@@ -652,6 +652,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/routes/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Where a device's traffic to an address goes
+         * @description The path the device's kernel picks for a packet from the local network to the address (marked the way the rules in place mark it): through the connection, directly, or blocked; the public address it leaves with; and whether the address answered on the port (the attempt is made from the router itself).
+         */
+        post: operations["probeRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/routes/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Routing rules with their state on the device
+         * @description Every rule with what it does right now: in effect; blocked (its traffic is refused, not sent directly) because the connection is down, none is chosen, its networks do not take these addresses, or the device cannot route into it; overridden by another rule or by the connection's own networks; partly; waiting for DNS filtering (domain rules); saved and not applied yet; or refused when the device cannot answer. The state of a rule in place is where the device's routing sends a device's packet to a few addresses of its network (listed in paths). What is wrong with the routing as a whole is in refusal and error, once.
+         */
+        get: operations["routesStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/routes/{id}": {
         parameters: {
             query?: never;
@@ -1468,6 +1508,42 @@ export interface components {
             name: string;
             up: boolean;
         };
+        RouteProbe: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/RouteProbe.json
+             */
+            readonly $schema?: string;
+            address: string;
+            answered: boolean;
+            connection?: string;
+            detail?: string;
+            egressIp?: string;
+            /** Format: int64 */
+            latencyMs?: number;
+            /** Format: int64 */
+            port: number;
+            rule?: components["schemas"]["RouteRule"];
+            target: string;
+            /** @enum {string} */
+            via: "connection" | "direct" | "blocked";
+        };
+        RouteProbeInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/RouteProbeInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description TCP port to try; 0 or absent means 443
+             */
+            port?: number;
+            /** @description Address or name, usually one from a rule */
+            target: string;
+        };
         RouteRule: {
             /**
              * Format: uri
@@ -1525,6 +1601,48 @@ export interface components {
             target: "tunnel" | "direct";
             /** @description Domain or CIDR */
             value: string;
+        };
+        RulePath: {
+            address: string;
+            rule?: components["schemas"]["RouteRule"];
+            /** @enum {string} */
+            via: "connection" | "direct" | "blocked";
+        };
+        RuleStatus: {
+            id: string;
+            kind: string;
+            note?: string;
+            overrides?: string[] | null;
+            paths?: components["schemas"]["RulePath"][] | null;
+            reason?: string;
+            /** @enum {string} */
+            state: "active" | "blocked" | "overridden" | "partly" | "pending" | "applying" | "refused";
+            target: string;
+            value: string;
+        };
+        RulesConnection: {
+            detail?: string;
+            /** Format: int64 */
+            handshakeAgeSec: number;
+            name?: string;
+            networks?: string[] | null;
+            nodeId?: string;
+            /** @enum {string} */
+            state: "up" | "down" | "none";
+        };
+        RulesStatus: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/RulesStatus.json
+             */
+            readonly $schema?: string;
+            applyError?: string;
+            connection: components["schemas"]["RulesConnection"];
+            error?: string;
+            refusal?: string;
+            rules: components["schemas"]["RuleStatus"][] | null;
+            unapplied: boolean;
         };
         Sample: {
             /** Format: int64 */
@@ -3327,6 +3445,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplyOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    probeRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteProbeInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteProbe"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    routesStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulesStatus"];
                 };
             };
             /** @description Error */

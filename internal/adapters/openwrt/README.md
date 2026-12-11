@@ -26,6 +26,18 @@ Files:
   chains of the zone named `lan`, OpenWrt's default: with the local network
   in a zone under another name, routing rules are refused with that reason.
   `Restore` puts all of it and the active node back after a restart
+- `route_probe.go` / `route_lookup_linux.go` - the rules screen's answers
+  (#47): where traffic of a device on the local network to an address goes,
+  asked of the kernel over netlink (`RTM_GETROUTE` with the mark the rules in
+  place would give it, since BusyBox `ip route get` takes no mark) as a packet
+  arriving on the marked interface from an address of its network, so other
+  policies by incoming interface or source count (in a family the local
+  network has no address in, as the router's own packet); and a TCP
+  connection to it with that mark, from the router itself. The set applied is
+  kept in `/tmp`, which a reboot clears together with the marking table, so a
+  restarted panel still knows what marks the traffic. The rules' states are
+  this answer for a few addresses of each rule's network. Not asked: marks of
+  other packages (mwan3, pbr) and the firewall
 - `network.go` — reading L3 interfaces and identifying the uplink
 - `network_write.go` — staging uplink edits, the words the panel uses for a
   configuration key, and reading a draft back off the device
