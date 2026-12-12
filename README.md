@@ -80,8 +80,8 @@ for the release binaries and the [roadmap](#roadmap) for what is next.
 - **Routing control** — choose which domains/subnets go through the tunnel vs direct (nftables).
   ⚠️ **In released versions it does not route traffic.** A subnet rule marks
   the traffic but nothing routes the mark, so it does not go through the
-  tunnel. `main` routes it since #47 (not released yet; the panel's rules
-  screen is being redone for it, [#47](https://github.com/veilbridge-os/veilbridge/issues/47));
+  tunnel. `main` routes it since #47, with a rules screen that shows what each
+  rule does (not released yet, [#47](https://github.com/veilbridge-os/veilbridge/issues/47));
   domain rules are only recorded and wait for DNS interception (`v0.4`). The
   path check and the dashboard's egress address measure the tunnel itself, not
   the traffic of your devices. Until the fix the panel stops claiming otherwise
@@ -91,8 +91,8 @@ for the release binaries and the [roadmap](#roadmap) for what is next.
   that a LAN device or a routing rule takes that path. On `main` the API asks
   the router's routing which way a device's traffic to an address would go,
   marked the way the rules mark it (`POST /routes/probe`; the firewall and
-  marks set by other packages are not part of the answer); the panel does not
-  use it yet ([#47](https://github.com/veilbridge-os/veilbridge/issues/47))
+  marks set by other packages are not part of the answer), and the rules
+  screen asks it for any address or site name ([#47](https://github.com/veilbridge-os/veilbridge/issues/47))
 - **13 languages** — UI localized (full en/ru, the rest fall back to English)
 
 ### Added in the `v0.2` line (pre-release `v0.2.0-beta3`)
@@ -155,7 +155,7 @@ features in this section has shipped in a release yet.
 | --- | --- | --- |
 | `v0.1` | AmneziaWG engine, own routing, dashboard, OpenWrt adapter | ✅ released |
 | `v0.2` | Platform layer (uci/ubus) with safe apply + rollback, capabilities, live updates, rebuilt panel, router network | 🟡 pre-release `v0.2.0-beta3`: the whole version — uplink, local network/DHCP, firewall, static routes, emergency access; stable `v0.2.0` after testing and once the packages carry license notices ([#63](https://github.com/veilbridge-os/veilbridge/issues/63)) |
-| `v0.3` | Devices & Wi-Fi; exit-node policies, health-check failover; VPN connections for two purposes — an internet exit, or access to a network such as your workplace's (WireGuard, OpenVPN), several at once; rules that really send traffic into the tunnel; first firmware image with a first-run wizard; signed package feed | 🟡 in progress: devices and Wi-Fi; subnet rules routed into the tunnel (on `main`; the rules screen to follow) |
+| `v0.3` | Devices & Wi-Fi; exit-node policies, health-check failover; VPN connections for two purposes — an internet exit, or access to a network such as your workplace's (WireGuard, OpenVPN), several at once; rules that really send traffic into the tunnel; first firmware image with a first-run wizard; signed package feed | 🟡 in progress: devices and Wi-Fi; subnet rules routed into the tunnel, with their screen (on `main`) |
 | `v0.4` | FakeIP and domain routing; DNS with per-device profiles and filters | planned |
 | `v0.5+` | App platform and market (VLESS/Xray, auto-bypass as apps), VPN servers, QoS, remote access | planned |
 
@@ -277,8 +277,8 @@ failsafe mode: [getting back into a router](docs/emergency-access.md).
 ## Building
 
 Builds with **Go 1.27.5** (with the default `GOTOOLCHAIN=auto`, Go 1.21 or
-newer fetches the version `go.mod` names by itself) and needs **Node 22+** for
-the UI. The binary is pure Go (`CGO_ENABLED=0`),
+newer fetches the version `go.mod` names by itself) and needs **Node 22.18+**
+for the UI. The binary is pure Go (`CGO_ENABLED=0`),
 so it cross-compiles to any target without a C toolchain.
 
 ```bash

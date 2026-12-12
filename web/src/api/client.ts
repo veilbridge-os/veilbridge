@@ -35,6 +35,14 @@ export type PortForward = components['schemas']['PortForward']
 export type PortForwardConfig = components['schemas']['PortForwardConfig']
 export type MetricSample = components['schemas']['Sample']
 export type RoutesStatus = components['schemas']['RoutesStatus']
+// Routing rules with their state on the device (#47). `RoutesStatus` above is
+// the static routes' answer; these are the rules'.
+export type RulesStatus = components['schemas']['RulesStatus']
+export type RuleStatus = components['schemas']['RuleStatus']
+export type RulePath = components['schemas']['RulePath']
+export type RulesConnection = components['schemas']['RulesConnection']
+export type RouteProbe = components['schemas']['RouteProbe']
+export type RuleBody = Omit<components['schemas']['RuleBody'], '$schema'>
 export type StaticRoute = components['schemas']['StaticRoute']
 export type StaticRouteConfig = components['schemas']['StaticRouteConfig']
 export type RouteInterface = components['schemas']['RouteInterface']
@@ -149,7 +157,13 @@ export const api = {
 
   listRoutes: () => request<RouteRule[]>('GET', '/routes'),
   addRoute: (r: Omit<RouteRule, 'id'>) => request<RouteRule>('POST', '/routes', r),
+  updateRoute: (id: string, r: RuleBody) => request<RouteRule>('PUT', `/routes/${id}`, r),
   deleteRoute: (id: string) => request<void>('DELETE', `/routes/${id}`),
+  // What every rule does right now, as the device's routing answers it, and
+  // the problems that concern all of them, said once.
+  routesStatus: () => request<RulesStatus>('GET', '/routes/status'),
+  // Where a device's traffic to an address or a name goes (D-83).
+  probeRoute: (target: string) => request<RouteProbe>('POST', '/routes/probe', { target }),
   applyRoutes: () => request<{ ok: boolean; detail?: string }>('POST', '/routes/apply'),
 
   system: () => request<SystemInfo>('GET', '/system'),

@@ -81,14 +81,14 @@ as a diff with the confirmation timer.
   remove, move by dragging or with arrows), firmware rules read-only, zones as a
   reference.
 - **Nodes** — import `.conf`, activate (switches egress), remove; handshake age.
-- **Routing** (`Routes.vue`) — the v0.1 domain|subnet → tunnel|direct rules,
-  shown as not in effect, with adding off and the path check gone (#49);
-  existing rules can still be deleted. That matches the releases, where no
-  rule changes where traffic goes. On `main` subnet rules do take effect: a
-  tunnel rule sends its traffic through the tunnel, and a direct rule keeps
-  its network out of an overlapping tunnel rule. There the screen understates
-  them; it is being redone to show each rule's state as the router reports
-  it (#47).
+- **Routing** (`Routes.vue`, #47) — a network through the VPN connection, or
+  kept direct. Each rule's state comes first and is the router's own answer
+  (`GET /routes/status`): the screen words it, the reason and what to do, and
+  says once, above the list, what concerns every rule. A new rule starts with
+  what the person wants; a field above the list checks where traffic to an
+  address or a name goes (`POST /routes/probe`); an empty screen is a path of
+  three steps. Rules apply at once, without the apply bar. Domain rules are
+  listed and can only be deleted until the domain filter exists.
 
 Settings search (`Ctrl + K`) matches a section by its name and by the words
 people use for it (`shell.also.*` in the message bundles: "port forwarding",

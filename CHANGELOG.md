@@ -108,6 +108,19 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   later outside the panel is named on the card. A guest network made by hand
   in LuCI is shown as it is and left alone. API: `guest` in `GET /wifi`, and
   `POST`/`PUT`/`DELETE /wifi/guest`.
+- **Routing rules screen** (#47): send a network through the VPN connection or
+  keep it direct, and see what each rule does right now. The state is the
+  first thing in a row and it is the router's own answer: working, partly
+  (with which addresses go where), blocked, overridden, not applied; each with
+  the reason and what to do about it. The connection the rules use is named by
+  facts: running, and when its server last answered. A new rule starts with
+  what you want (a network through the VPN, the whole internet through the
+  VPN, or a network kept direct) and says what happens if the connection
+  stops before you save. A field above the list answers where traffic to an
+  address or a site name goes, and which rule decides it; with no rules yet,
+  the screen shows the three steps to the first one. Rules apply at once.
+  "The whole internet" covers IPv4 only for now; domain rules stay listed and
+  wait for the domain filter.
 - **What each routing rule does now, and where an address goes, in the API**
   (#47, for the rules screen): `GET /api/v1/routes/status` gives every rule
   its state as the router has it: through the connection, directly, refused
@@ -126,7 +139,10 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   `POST /api/v1/routes/probe` checks one address or name: which rule decides
   it, where the router sends a device's packet to it (through the connection,
   directly, or refused), and, trying it from the router itself, the address
-  it leaves with and whether it answered on a port.
+  it leaves with and whether it answered on a port. When the router has no
+  route to the address at all, the answer says so (`noRoute`) instead of
+  calling it "directly". An address of the router itself is refused at the
+  field, like the addresses it keeps to itself: traffic to it is not routed.
 
 ### Changed
 - The local network screen no longer lists the devices: it shows how many are
@@ -165,9 +181,7 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   connection. On a router that runs the connection as a program (no
   `kmod-tun`), there is nothing to send that traffic into, so it is refused
   too; before, it left by the provider. This works on OpenWrt 23.05 with
-  BusyBox `ip` as well. The panel's own screen still says the rules are not
-  in effect; it is redone separately before the release, together with a
-  check of a given address.
+  BusyBox `ip` as well.
 - **Routing rules apply when one network is inside another with the same
   target** (#47): "everything through the tunnel" together with one network
   through it, or the same network twice, made the router refuse the whole set
