@@ -182,7 +182,13 @@ jobs:
           cd "$(mktemp -d)"
           tar xzf "$GITHUB_WORKSPACE/dist/veilbridge_arm64.ipk"
           tar xzf control.tar.gz
-          tar tzf data.tar.gz
+          # Lists and files are checked from a file, not through a pipe:
+          # grep -q leaves at the first match, and a tar that still has
+          # something to write then dies on the closed pipe and fails the
+          # step (pipefail) - which is what happens as soon as the wanted
+          # entry is not the last one in the archive.
+          tar tzf data.tar.gz > files.txt
+          cat files.txt
           # Architecture must stay "all": OpenWrt arch names are per-subtarget,
           # so anything else is refused by opkg on real routers.
           grep -qx 'Architecture: all' control
@@ -194,12 +200,12 @@ jobs:
           test -f preinst
           grep -q "PKG_ARCH='arm64'" preinst
           grep -q 'was-running' preinst
-          tar tzf data.tar.gz | grep -qx './usr/bin/veilbridged'
-          tar tzf data.tar.gz | grep -qx './etc/init.d/veilbridge'
+          grep -qx './usr/bin/veilbridged' files.txt
+          grep -qx './etc/init.d/veilbridge' files.txt
           # Without the keep.d entry a firmware upgrade that keeps settings
           # drops the panel's password, VPN keys and restore points (#62).
-          tar xzOf data.tar.gz ./lib/upgrade/keep.d/veilbridge |
-            grep -qx '/etc/veilbridge/'
+          tar xzOf data.tar.gz ./lib/upgrade/keep.d/veilbridge > keep.txt
+          grep -qx '/etc/veilbridge/' keep.txt
           echo 'ipk layout ok'
 
           # The license texts must be inside every package, and must be the
