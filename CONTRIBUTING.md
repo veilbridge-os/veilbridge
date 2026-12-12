@@ -26,7 +26,7 @@ internal/
     detect.go platform detection (non-OpenWrt hosts are refused)
     openwrt/  the adapter: engines, nft routing, ubus reads, uci staging,
               capability probes, and the uci-backed applier
-  awgnetstack/ vendored, patched amneziawg-go netstack (one-line gVisor fix)
+  awgnetstack/ vendored, patched amneziawg-go netstack (two one-line gVisor fixes)
 cmd/
   veilbridged/ the daemon (loads config → builds adapter → serves API + UI)
   p4smoke/     standalone Phase-4 tunnel smoke test (not part of the product)
@@ -67,7 +67,8 @@ engine in use is reported as `tunnelEngine` in `GET /system`.
 
 ## Development
 
-Prerequisites: **Go 1.26+**, **Node 22+**.
+Prerequisites: **Go 1.27.5** (with the default `GOTOOLCHAIN=auto`, Go 1.21 or
+newer fetches it by itself), **Node 22+**.
 
 ```bash
 # Backend

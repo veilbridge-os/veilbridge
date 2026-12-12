@@ -49,15 +49,23 @@ This was empirically pinned down while building Phase 3. The real problem is a
 **Fix (verified to compile):** force the newer gVisor pin AND vendor amneziawg's
 `tun/netstack` as [`internal/awgnetstack/`](../internal/awgnetstack/) with one line
 changed — `pkt.IsNil()` → `pkt == nil`. The vendored file keeps the upstream MIT
-header and documents the single diff. amnezia's `conn`/`device` packages build
+header and documents its patches. amnezia's `conn`/`device` packages build
 clean against the newer gVisor; only `tun/netstack` needed the patch.
 
+**Update, 2026-12:** the gVisor pin moved to the `go` branch of 2026-12, where
+`tcpip.Address` is a `netip.Addr` and `AddressWithPrefix` a `netip.Prefix`. A
+second patched line in the vendored file adapts to it: the local address is added as
+`netip.PrefixFrom(ip, ip.BitLen())`. A test in `internal/awgnetstack` checks
+the addresses the stack ends up with and a connection through it; the
+userspace engine has not carried a live tunnel on this pin yet.
+
 Re-derive the patch on any amneziawg-go bump: diff `internal/awgnetstack/tun.go`
-against the upstream `tun/netstack/tun.go`; only that one line should differ.
+against the upstream `tun/netstack/tun.go`; only those two lines should differ
+(besides the package clause and the package comment above it).
 
 ## Build facts
 
-- **Go toolchain:** ≥ 1.26 required (Xray declares `go 1.26`).
+- **Go toolchain:** 1.27.5, named in `go.mod` (Xray itself declares `go 1.26`).
 - **`CGO_ENABLED=0`** → fully static binary, good for OpenWrt/musl cross-builds.
 - **Binary size (stripped `-s -w`):** Xray dominates (~27MB); AmneziaWG adds ~2MB;
   combined ≈ **29MB** in that experiment, not today's package size. Whether it

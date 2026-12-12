@@ -141,6 +141,16 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
 - Edits that go into the draft wait for each other and for an apply in
   progress instead of interleaving; while a guest network waits in the draft,
   other edits are refused until it is applied or discarded.
+- Built with Go 1.27.5 (was 1.26.4), and the direct Go modules and the panel's
+  packages are at their current versions. That includes the network stack of
+  the userspace engine (gVisor), used on routers without `kmod-tun`: a new test
+  checks the addresses it answers on and a connection through it, and it has
+  not carried a live tunnel on this version yet. The binary starts and serves
+  the panel on OpenWrt 23.05 (x86-64) and 25.12 (arm64). TypeScript stays at
+  5.9: the API type generator does not take 6 or 7.
+- The OpenAPI description types the `id` of an event in the `/events` stream as
+  an integer or a string (the huma library that generates it now allows both;
+  the stream itself is the same).
 
 ### Fixed
 - **A subnet rule "through the tunnel" now sends the traffic through the

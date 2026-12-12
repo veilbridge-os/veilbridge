@@ -276,8 +276,9 @@ failsafe mode: [getting back into a router](docs/emergency-access.md).
 
 ## Building
 
-Requires **Go 1.26+** (the toolchain directive in `go.mod` pulls the exact
-version) and **Node 22+** for the UI. The binary is pure Go (`CGO_ENABLED=0`),
+Builds with **Go 1.27.5** (with the default `GOTOOLCHAIN=auto`, Go 1.21 or
+newer fetches the version `go.mod` names by itself) and needs **Node 22+** for
+the UI. The binary is pure Go (`CGO_ENABLED=0`),
 so it cross-compiles to any target without a C toolchain.
 
 ```bash
