@@ -127,6 +127,8 @@ commit, not a coincidence of when someone ran `npm install`.
 ### Why TypeScript is 5.9 and not 7.x
 
 TypeScript 7 is the native rewrite, and it cannot type-check this project yet.
+`openapi-typescript` 7.13, which generates the API types, also declares
+`typescript ^5.x` as a peer, so 6.x is out for the same pin.
 Measured rather than assumed:
 
 - `vue-tsc` resolves `typescript/lib/tsc` to patch the compiler; TS 7 does not
