@@ -1,7 +1,8 @@
 name: Release
 
 # Cuts a GitHub Release from a tag: static linux binaries with the web UI
-# embedded (-tags ui), plus SHA-256 checksums.
+# embedded (-tags ui), OpenWrt packages, the license texts of everything
+# compiled in, plus SHA-256 checksums.
 #
 # Runs on GitHub-hosted runners only. The tag is the single source of truth
 # for the version string baked into the binary.
@@ -134,6 +135,20 @@ jobs:
           grep -qi '<div id="app"' /tmp/index.html
           echo "embedded UI served ($(wc -c < /tmp/index.html) bytes)"
 
+      - name: Third-party notices (license texts of what is compiled in)
+        run: |
+          set -euo pipefail
+          # The same panel build again, with source maps kept apart from the
+          # bundle: they name the npm packages that really reached it. The
+          # tool refuses maps that do not describe the embedded scripts byte
+          # for byte, a module the binaries contain and the list does not, a
+          # license nobody reviewed, and a component without a license text.
+          (cd web && npm run build:maps)
+          go run ./cmd/notices -out dist/THIRD_PARTY_NOTICES \
+            -binary dist/veilbridged-linux-amd64 \
+            -binary dist/veilbridged-linux-arm64
+          cp LICENSE dist/LICENSE
+
       - name: Build OpenWrt packages (.ipk for opkg, .apk for apk-tools 3)
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -187,6 +202,28 @@ jobs:
             grep -qx '/etc/veilbridge/'
           echo 'ipk layout ok'
 
+          # The license texts must be inside every package, and must be the
+          # ones this build produced (#63): the notices are checked again as
+          # they come out of the package, against the tree and both binaries.
+          for pkg in "$GITHUB_WORKSPACE"/dist/veilbridge_*.ipk \
+            "$GITHUB_WORKSPACE"/dist/veilbridge_*.apk; do
+            cd "$(mktemp -d)"
+            case "$pkg" in
+              *.ipk)
+                tar xzf "$pkg"
+                tar xzf data.tar.gz ./usr/share/doc/veilbridge
+                ;;
+              *) tar xzf "$pkg" usr/share/doc/veilbridge ;;
+            esac
+            doc="$PWD/usr/share/doc/veilbridge"
+            cmp "$doc/LICENSE" "$GITHUB_WORKSPACE/LICENSE"
+            (cd "$GITHUB_WORKSPACE" && go run ./cmd/notices \
+              -check "$doc/THIRD_PARTY_NOTICES" \
+              -binary dist/veilbridged-linux-amd64 \
+              -binary dist/veilbridged-linux-arm64)
+            echo "licenses ok in ${pkg##*/}"
+          done
+
           # apk runs .pre-upgrade/.post-upgrade instead of .pre-install and
           # .post-install once the package is installed. Without those entries
           # an upgrade runs no scripts at all, and a wrong-CPU package replaces
@@ -207,7 +244,7 @@ jobs:
         run: |
           cd dist
           sha256sum veilbridged-linux-* veilbridge_*.ipk veilbridge_*.apk \
-            > SHA256SUMS
+            LICENSE THIRD_PARTY_NOTICES > SHA256SUMS
           cat SHA256SUMS
 
       - name: Publish GitHub Release
@@ -232,4 +269,6 @@ jobs:
             dist/veilbridge_arm64.ipk
             dist/veilbridge_amd64.apk
             dist/veilbridge_arm64.apk
+            dist/LICENSE
+            dist/THIRD_PARTY_NOTICES
             dist/SHA256SUMS

@@ -169,6 +169,14 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   the stream itself is the same).
 
 ### Fixed
+- **The licenses of what is inside the binary now come with it** (#63). The
+  packages install `/usr/share/doc/veilbridge/LICENSE` and
+  `THIRD_PARTY_NOTICES`, and both files are attached to every release next to
+  the binaries. The second one holds the license texts and copyright notices
+  of the Go modules compiled into `veilbridged` and of the npm packages in the
+  web panel; it is generated from the build and checked against the built
+  binaries, so it cannot fall behind them. Until now the binaries and
+  packages carried no license text at all.
 - **A subnet rule "through the tunnel" now sends the traffic through the
   tunnel** (#47). Until now it marked the packets and nothing routed the mark,
   so the traffic left by the uplink, and devices on the local network could

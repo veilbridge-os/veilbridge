@@ -339,4 +339,7 @@ files under `internal/`.
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE). The `veilbridged` binary also contains third-party software
+under MIT, BSD and Apache-2.0 licenses; their texts are in
+`THIRD_PARTY_NOTICES`, attached to every release and installed by the package
+into `/usr/share/doc/veilbridge/`.

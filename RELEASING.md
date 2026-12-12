@@ -101,11 +101,25 @@ the UI embedded, checks that the binary reports the tag, serves the embedded UI
 in demo mode, builds `.ipk` and `.apk` for amd64 and arm64, checks their layout
 and CPU guard, writes `SHA256SUMS` and publishes the release.
 
+It also generates `THIRD_PARTY_NOTICES` - the license texts and copyright
+notices of every Go module compiled into the binaries and every npm package in
+the web panel - and refuses to publish when the list and the build disagree: a
+module recorded inside a built binary that the list lacks, a license outside
+the reviewed set, a component without a license text, or a package whose
+`/usr/share/doc/veilbridge/THIRD_PARTY_NOTICES` is not the file this build
+produced. To see it before tagging:
+
+```sh
+(cd web && npm ci && npm run build && npm run build:maps)
+go run ./cmd/notices -out dist/THIRD_PARTY_NOTICES
+```
+
 ## After publishing — verify, do not assume
 
 1. The release is marked correctly: pre-release for `-alphaN/-betaN/-rcN`, and
    *Latest* still points at the newest stable version.
-2. Seven assets: two binaries, four packages, `SHA256SUMS`.
+2. Nine assets: two binaries, four packages, `LICENSE`,
+   `THIRD_PARTY_NOTICES`, `SHA256SUMS`.
 3. **Install it the way users will**, with the one-liner from `main`, on both
    package managers: an OpenWrt 24.10-or-older target (opkg) and a 25.12 target (apk).
    `veilbridged -version` reports the tag, the package manager lists the expected
@@ -130,8 +144,9 @@ the devices and Wi-Fi work on `main` belongs to `v0.3`.
 CI runs on `main` only, so on a release branch run its checks by hand before
 tagging, in a clean worktree: `go vet ./...`, `go test ./...`, the OpenAPI
 snapshot diff, the cross-compile for both architectures,
-`npm ci && npm run lint && npm run build` in `web/`, and the daemon build with
-`-tags ui`. Run `gofmt -l` as well: CI does not. The risk gate applies as usual.
+`npm ci && npm run lint && npm run build` in `web/`, the daemon build with
+`-tags ui`, and the third-party notices (`npm run build:maps` in `web/`, then
+`go run ./cmd/notices -out dist/THIRD_PARTY_NOTICES`). Run `gofmt -l` as well: CI does not. The risk gate applies as usual.
 
 ## When a release is bad
 
