@@ -8,7 +8,7 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "gen-api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.ts",
-    "lint": "biome check src",
+    "lint": "biome check src && node scripts/check-i18n-keys.mjs",
     "lint:fix": "biome check --write src",
     "format": "biome format --write src"
   },

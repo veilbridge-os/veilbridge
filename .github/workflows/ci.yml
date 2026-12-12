@@ -85,7 +85,7 @@ jobs:
 
       - run: npm ci
 
-      - name: Lint (Biome)
+      - name: Lint (Biome, message keys)
         run: npm run lint
 
       - name: Type-check + build (vue-tsc runs in build)

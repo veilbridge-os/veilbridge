@@ -68,7 +68,7 @@ engine in use is reported as `tunnelEngine` in `GET /system`.
 ## Development
 
 Prerequisites: **Go 1.27.5** (with the default `GOTOOLCHAIN=auto`, Go 1.21 or
-newer fetches it by itself), **Node 22+**.
+newer fetches it by itself), **Node 22.18+**.
 
 ```bash
 # Backend
@@ -79,7 +79,7 @@ go build ./cmd/veilbridged
 # Frontend
 cd web
 npm ci
-npm run lint      # Biome
+npm run lint      # Biome, and that every message key the code names exists
 npm run build     # runs vue-tsc (type-check) + bundles into dist/
 
 # Full binary with embedded UI
