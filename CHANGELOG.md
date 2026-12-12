@@ -50,6 +50,14 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   (it followed the browser's, e.g. "08:22 PM" in a Russian panel).
 
 ### Fixed
+- **The licenses of what is inside the binary now come with it** (#63). The
+  packages install `/usr/share/doc/veilbridge/LICENSE` and
+  `THIRD_PARTY_NOTICES`, and both files are attached to every release next to
+  the binaries. The second one holds the license texts and copyright notices
+  of the Go modules compiled into `veilbridged` and of the npm packages in the
+  web panel; it is generated from the build and checked against the built
+  binaries, so it cannot fall behind them. Until now the binaries and
+  packages carried no license text at all.
 - "In the network now" on the local network screen counted address leases, so
   a phone that left an hour ago was still counted there while the devices
   screen showed it away (#60). Both screens now count the same devices — the
