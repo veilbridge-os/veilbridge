@@ -82,9 +82,13 @@ as a diff with the confirmation timer.
   reference.
 - **Nodes** — import `.conf`, activate (switches egress), remove; handshake age.
 - **Routing** (`Routes.vue`) — the v0.1 domain|subnet → tunnel|direct rules,
-  each with its real state: none of them routes traffic yet (#47), so adding
-  is off with the reason beside it and the path check is gone (#49); existing
-  rules can still be deleted.
+  shown as not in effect, with adding off and the path check gone (#49);
+  existing rules can still be deleted. That matches the releases, where no
+  rule changes where traffic goes. On `main` subnet rules do take effect: a
+  tunnel rule sends its traffic through the tunnel, and a direct rule keeps
+  its network out of an overlapping tunnel rule. There the screen understates
+  them; it is being redone to show each rule's state as the router reports
+  it (#47).
 
 Settings search (`Ctrl + K`) matches a section by its name and by the words
 people use for it (`shell.also.*` in the message bundles: "port forwarding",

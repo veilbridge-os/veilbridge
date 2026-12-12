@@ -128,9 +128,10 @@ changelog for every line. In particular, `v0.2` is stabilised on `release/v0.2`;
 the devices and Wi-Fi work on `main` belongs to `v0.3`.
 
 CI runs on `main` only, so on a release branch run its checks by hand before
-tagging, in a clean worktree: `gofmt -l`, `go vet ./...`, `go test ./...`, the
-OpenAPI snapshot diff, and `npm ci && npm run lint && npm run build` in
-`web/`. The risk gate applies as usual.
+tagging, in a clean worktree: `go vet ./...`, `go test ./...`, the OpenAPI
+snapshot diff, the cross-compile for both architectures,
+`npm ci && npm run lint && npm run build` in `web/`, and the daemon build with
+`-tags ui`. Run `gofmt -l` as well: CI does not. The risk gate applies as usual.
 
 ## When a release is bad
 

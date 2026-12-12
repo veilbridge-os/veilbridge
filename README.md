@@ -87,8 +87,12 @@ for the release binaries and the [roadmap](#roadmap) for what is next.
   the traffic of your devices. Until the fix the panel stops claiming otherwise
   ([#49](https://github.com/veilbridge-os/veilbridge/issues/49))
 - **Tunnel-egress checks** — compare the egress IP of a socket sent through
-  the tunnel with the direct IP, not just `200 OK`; this does not yet prove
-  that a LAN device or a routing rule takes that path (#47)
+  the tunnel with the direct IP, not just `200 OK`; this does not prove
+  that a LAN device or a routing rule takes that path. On `main` the API asks
+  the router's routing which way a device's traffic to an address would go,
+  marked the way the rules mark it (`POST /routes/probe`; the firewall and
+  marks set by other packages are not part of the answer); the panel does not
+  use it yet ([#47](https://github.com/veilbridge-os/veilbridge/issues/47))
 - **13 languages** — UI localized (full en/ru, the rest fall back to English)
 
 ### Added in the `v0.2` line (pre-release `v0.2.0-beta3`)
@@ -140,17 +144,18 @@ for the release binaries and the [roadmap](#roadmap) for what is next.
   code for guests
 
 The devices and Wi-Fi epic is still open: real-machine Wake-on-LAN acceptance
-([#55](https://github.com/veilbridge-os/veilbridge/issues/55)) and acceptance of
-the guest network with phones on the air
-([#58](https://github.com/veilbridge-os/veilbridge/issues/58)) remain. None of the features in this section has shipped in a release yet.
+([#55](https://github.com/veilbridge-os/veilbridge/issues/55)) remains. The
+guest network was accepted with two phones on the air
+([#58](https://github.com/veilbridge-os/veilbridge/issues/58)). None of the
+features in this section has shipped in a release yet.
 
 ## Roadmap
 
 | Version | Highlights | Status |
 | --- | --- | --- |
 | `v0.1` | AmneziaWG engine, own routing, dashboard, OpenWrt adapter | ✅ released |
-| `v0.2` | Platform layer (uci/ubus) with safe apply + rollback, capabilities, live updates, rebuilt panel, router network | 🟡 pre-release `v0.2.0-beta3`: the whole version — uplink, local network/DHCP, firewall, static routes, emergency access; stable `v0.2.0` after testing |
-| `v0.3` | Devices & Wi-Fi; exit-node policies, health-check failover; VPN connections for two purposes — an internet exit, or access to a network such as your workplace's (WireGuard, OpenVPN), several at once; rules that really send traffic into the tunnel; first firmware image with a first-run wizard; signed package feed | 🟡 in progress: devices and Wi-Fi |
+| `v0.2` | Platform layer (uci/ubus) with safe apply + rollback, capabilities, live updates, rebuilt panel, router network | 🟡 pre-release `v0.2.0-beta3`: the whole version — uplink, local network/DHCP, firewall, static routes, emergency access; stable `v0.2.0` after testing and once the packages carry license notices ([#63](https://github.com/veilbridge-os/veilbridge/issues/63)) |
+| `v0.3` | Devices & Wi-Fi; exit-node policies, health-check failover; VPN connections for two purposes — an internet exit, or access to a network such as your workplace's (WireGuard, OpenVPN), several at once; rules that really send traffic into the tunnel; first firmware image with a first-run wizard; signed package feed | 🟡 in progress: devices and Wi-Fi; subnet rules routed into the tunnel (on `main`; the rules screen to follow) |
 | `v0.4` | FakeIP and domain routing; DNS with per-device profiles and filters | planned |
 | `v0.5+` | App platform and market (VLESS/Xray, auto-bypass as apps), VPN servers, QoS, remote access | planned |
 

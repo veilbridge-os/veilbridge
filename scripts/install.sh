@@ -4,9 +4,9 @@
 #   wget -qO- https://raw.githubusercontent.com/veilbridge-os/veilbridge/main/scripts/install.sh | sh
 #
 # It is a thin wrapper, not a third way to install: it picks the right package
-# for this CPU, verifies the checksum, and hands over to opkg. Everything that
-# decides how VeilBridge is installed (service, permissions, dependencies) lives
-# in the package itself — see packaging/nfpm.yaml.
+# for this CPU, verifies the checksum, and hands over to opkg or apk.
+# Everything that decides how VeilBridge is installed (service, permissions,
+# dependencies) lives in the package itself — see packaging/nfpm.yaml.
 #
 # By default it installs the latest stable release. Pre-releases are never
 # "latest"; to try one, name it (see RELEASING.md for the channels):

@@ -104,7 +104,8 @@ part of CI. Without a router, `-demo` runs the panel anywhere.
   the API exposes the public `core.Node`. Keep it that way.
 - **Liveness is by egress, not by status code.** Path checks compare the tunnel
   egress IP against the direct WAN — a `200 OK` does not prove the tunnel.
-- Run `gofmt` and Biome before committing; both are enforced in CI.
+- Run `gofmt` and Biome before committing. CI enforces Biome (`npm run lint`);
+  it does not run `gofmt`.
 
 ## Where the work is
 
@@ -123,8 +124,10 @@ part of CI. Without a router, `-demo` runs the panel anywhere.
 ## Commits & PRs
 
 - Keep commits focused; a clear `type(scope): summary` subject is appreciated.
-- Make sure `go vet`, `go test`, `npm run lint`, and `npm run build` pass — these
-  are exactly what CI runs (on `ubuntu-24.04` runners).
+- Make sure `go vet`, `go test`, `npm run lint`, and `npm run build` pass. CI
+  runs these (on `ubuntu-24.04` runners), and also checks that the OpenAPI
+  snapshot is up to date, cross-compiles for linux/amd64 and linux/arm64 and
+  builds the daemon with the embedded UI.
 - Describe *what* changed and *why*; note anything you verified by hand.
 
 ## License

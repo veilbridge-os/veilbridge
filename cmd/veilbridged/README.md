@@ -13,5 +13,13 @@ Flags:
 - `-demo` — serve sample data from an in-memory adapter: no OS access, no
   tunnels. The way to run the panel off a router (UI work, screenshots).
 - `-version` — print the build version and exit.
+- `-restore-network` — put back the network, firewall and address-handout
+  settings from before the last change that stuck, and exit (emergency access,
+  see [docs/emergency-access.md](../../docs/emergency-access.md)).
+- `-restore-point <id>` — like `-restore-network`, from the given restore point.
+- `-list-restore-points` — list the restore points and what differs in each
+  from the settings now, and exit.
+- `-force` — with `-restore-network` or `-restore-point`: restore even while a
+  change waits for confirmation.
 
 Graceful shutdown on SIGINT/SIGTERM.
