@@ -43,8 +43,8 @@ var buildTools = []buildTool{
 			esModuleShimsLicense,
 	}}},
 	// rolldown's module runtime descends from esbuild's and rollup's. Their
-	// licenses open a separate file, ahead of those of the libraries the
-	// tool only bundles for its own use.
+	// licenses are in a separate file; newer versions go on to list there
+	// the libraries the tool only bundles for its own use.
 	{name: "rolldown", derived: "THIRD-PARTY-LICENSE", derivedEnd: "The following MIT license applies to"},
 	{name: "@vitejs/plugin-vue"},
 }
@@ -72,25 +72,25 @@ type buildTool struct {
 	cutAt string
 	// derived is a second file with the licenses of the code the tool
 	// derives from: sections divided by "---" lines, read up to the line
-	// that starts with derivedEnd.
+	// that starts with derivedEnd, or whole when no line does.
 	derived, derivedEnd string
 }
 
 // derivedTexts reads the licenses of the code a build tool derives from.
-// The file and its layout are named above; if either changed, the tool has
-// to be looked at again, so nothing is guessed.
+// Nothing is guessed about a file laid out in another way: every section
+// read here has to be a license text the package recognises, so prose that
+// starts a new kind of section stops the build until a person has read it.
 func derivedTexts(dir string, tool buildTool) ([]string, error) {
 	body, err := os.ReadFile(filepath.Join(dir, tool.derived))
 	if err != nil {
 		return nil, fmt.Errorf("build tool %s: %w", tool.name, err)
 	}
 	text := strings.ReplaceAll(string(body), "\r\n", "\n")
-	end := strings.Index(text, "\n"+tool.derivedEnd)
-	if end < 0 {
-		return nil, fmt.Errorf("build tool %s: %s no longer has the line %q; read the file and update internal/notices", tool.name, tool.derived, tool.derivedEnd)
+	if end := strings.Index(text, "\n"+tool.derivedEnd); end >= 0 {
+		text = text[:end]
 	}
 	var out []string
-	for _, section := range strings.Split(text[:end], "\n---\n") {
+	for _, section := range strings.Split(text, "\n---\n") {
 		if section = normalize(section); section != "" {
 			out = append(out, section)
 		}

@@ -535,6 +535,26 @@ func TestNPMComponentsOneVersionInTwoDirectories(t *testing.T) {
 	}
 }
 
+// Older versions of the tool ship only the licenses of what it derives
+// from, with no list of bundled libraries after them: the file is read whole.
+func TestDerivedLicensesWithoutTheBundledList(t *testing.T) {
+	w := newWeb(t)
+	w.write("web/node_modules/rolldown/THIRD-PARTY-LICENSE", mit("Ancestor One")+"\n\n---\n\n"+mit("Ancestor Two")+"\n")
+	list, _, err := NPMComponents(w.build())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list {
+		if c.Name != "rolldown" {
+			continue
+		}
+		all := strings.Join(c.Texts, "\n")
+		if len(c.Texts) != 3 || !strings.Contains(all, "Ancestor One") || !strings.Contains(all, "Ancestor Two") {
+			t.Errorf("rolldown license texts: %q", c.Texts)
+		}
+	}
+}
+
 func TestNPMComponentsRefuses(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -572,9 +592,13 @@ func TestNPMComponentsRefuses(t *testing.T) {
 			w.remove("web/node_modules/@in/ner/LICENSE.md")
 			w.write("web/node_modules/@in/ner/license.js", bsd3)
 		}, "@in/ner 0.1.0 (npm package): no license text found"},
-		{"the tool's second license file changed its layout", func(w web) {
-			w.write("web/node_modules/rolldown/THIRD-PARTY-LICENSE", mit("Ancestor One"))
-		}, "no longer has the line"},
+		{"the tool's second license file grew a section of another kind", func(w web) {
+			w.write("web/node_modules/rolldown/THIRD-PARTY-LICENSE",
+				mit("Ancestor One")+"\n\n---\n\nThese licenses cover the libraries bundled into the tool:\n\n"+mit("Bundled")+"\n")
+		}, "rolldown 1.0.0 (" + KindTool + "): a license text is not a plain MIT, BSD or Apache-2.0 text"},
+		{"the tool's second license file is empty", func(w web) {
+			w.write("web/node_modules/rolldown/THIRD-PARTY-LICENSE", "\n")
+		}, "no license text at the top of"},
 		{"the tool's second license file is gone", func(w web) {
 			w.remove("web/node_modules/rolldown/THIRD-PARTY-LICENSE")
 		}, "build tool rolldown"},
