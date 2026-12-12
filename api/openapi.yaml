@@ -1217,6 +1217,8 @@ components:
         latencyMs:
           format: int64
           type: integer
+        noRoute:
+          type: boolean
         port:
           format: int64
           type: integer

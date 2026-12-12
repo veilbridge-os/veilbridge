@@ -42,13 +42,15 @@ type routeProber struct {
 	// interface (by index) traffic leaves by; ifIndex and ifName translate
 	// between interface names and indexes; ingress gives the interface a
 	// device's traffic arrives on and a source address on each family's
-	// network there; dial connects a marked TCP socket.
+	// network there; dial connects a marked TCP socket; own reports an
+	// address assigned to the router itself.
 	resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	route   func(q routeQuery) (int, error)
 	ifIndex func(name string) (int, error)
 	ifName  func(index int) string
 	ingress func(dev string) (lanSide, bool)
 	dial    func(ctx context.Context, addr netip.AddrPort, mark int) error
+	own     func(addr netip.Addr) bool
 	now     func() time.Time
 
 	// The connection's public address is asked of somebody outside, through
@@ -122,6 +124,7 @@ func newRouteProber() *routeProber {
 		},
 		ingress: lanSideOf,
 		dial:    dialMarked,
+		own:     ownAddress,
 		now:     time.Now,
 	}
 }
@@ -207,6 +210,23 @@ func (v *pathView) route(addr netip.Addr, mark int) (core.ProbeVia, int, error) 
 	return core.ProbeViaDirect, oif, nil
 }
 
+// ownAddress reports whether addr is assigned to one of the router's
+// interfaces.
+func ownAddress(addr netip.Addr) bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP); ok && ip.Unmap() == addr.Unmap() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Probe resolves target, finds the rule that decides its path, and reports
 // the path the kernel picks, the public address it leaves with, and whether
 // the address answered on port (443 when 0). rules are the set in place,
@@ -233,6 +253,12 @@ func (p *routeProber) Probe(target string, port int, rules []core.RouteRule, ing
 		// these from its local table, before any rule; no device's traffic
 		// to them is routed.
 		return core.RouteProbe{}, core.Refuse("target", fmt.Errorf("%s is an address the router keeps to itself, not one traffic is routed to", addr))
+	}
+	if p.own != nil && p.own(addr) {
+		// The kernel answers an address of the router's own from its local
+		// table, ahead of every rule: under a rule "through" it would read
+		// as traffic leaving directly, a leak that is not one.
+		return core.RouteProbe{}, core.Refuse("target", fmt.Errorf("%s is an address of the router itself, not one traffic is routed to", addr))
 	}
 	out := core.RouteProbe{Target: target, Address: addr.String(), Port: port}
 
@@ -304,6 +330,7 @@ func (v *pathView) path(out core.RouteProbe, addr netip.Addr, mark int) (core.Ro
 	case oif == 0:
 		// No route at all (no IPv6 upstream, the uplink down): not a
 		// rule's doing.
+		out.NoRoute = true
 		out.Detail = "no route"
 		return out, 0, true, nil
 	case via == core.ProbeViaConnection:

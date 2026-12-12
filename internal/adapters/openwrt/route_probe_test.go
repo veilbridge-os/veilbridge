@@ -39,6 +39,8 @@ type fakeKernel struct {
 	lan *lanSide
 	// tunnelReads counts how often the connection was looked up.
 	tunnelReads int
+	// own is an address assigned to the router; the zero value is none.
+	own netip.Addr
 }
 
 const (
@@ -49,6 +51,9 @@ const (
 
 func (k *fakeKernel) prober() *routeProber {
 	p := newRouteProber()
+	// Never the machine's own interfaces: the test says which address is the
+	// router's.
+	p.own = func(a netip.Addr) bool { return k.own.IsValid() && a == k.own }
 	p.route = func(q routeQuery) (int, error) {
 		k.marks = append(k.marks, q.mark)
 		k.queries = append(k.queries, q)
@@ -499,8 +504,8 @@ func TestProbeNoRouteIsNotABlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Via != core.ProbeViaDirect || got.Answered {
-		t.Errorf("no route without a rule: %+v, want direct, no answer", got)
+	if got.Via != core.ProbeViaDirect || got.Answered || !got.NoRoute {
+		t.Errorf("no route without a rule: %+v, want direct, no answer, marked as no route", got)
 	}
 }
 
@@ -684,6 +689,26 @@ func TestProbeRefusesTheRoutersOwnAddresses(t *testing.T) {
 		if !errors.As(err, &fe) || fe.Field != "target" {
 			t.Errorf("%s: %v, want a refusal at the target", a, err)
 		}
+	}
+}
+
+// The router's own LAN or uplink address under a rule "through" is refused at
+// the field: the kernel answers it from its local table, and reporting that as
+// "directly" would read as a leak.
+func TestProbeRefusesAnAddressAssignedToTheRouter(t *testing.T) {
+	own := netip.MustParseAddr("192.0.2.1")
+	k := &fakeKernel{tunnelUp: true, own: own}
+	_, err := k.prober().Probe(own.String(), 0, probeRules, nil)
+	var fe *core.FieldError
+	if !errors.As(err, &fe) || fe.Field != "target" {
+		t.Fatalf("the router's own address: %v, want a refusal at the target", err)
+	}
+	if len(k.queries) != 0 {
+		t.Errorf("the kernel was asked %d times about the router's own address, want none", len(k.queries))
+	}
+	// Another address of the same rule is still looked up.
+	if got, err := k.prober().Probe("192.0.2.10", 0, probeRules, nil); err != nil || got.Via != core.ProbeViaConnection {
+		t.Errorf("a neighbour of the router's address: %+v %v, want through the connection", got, err)
 	}
 }
 

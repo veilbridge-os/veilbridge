@@ -539,6 +539,10 @@ type RouteProbe struct {
 	Answered  bool  `json:"answered"`
 	Port      int   `json:"port"`
 	LatencyMs int64 `json:"latencyMs,omitempty"`
+	// NoRoute: the device has no route to the address at all (no IPv6
+	// upstream, the uplink down). Via is then "direct" only in the sense
+	// that no rule is behind it: nothing leaves.
+	NoRoute bool `json:"noRoute,omitempty"`
 	// Detail is the device's own words for what it saw.
 	Detail string `json:"detail,omitempty"`
 }

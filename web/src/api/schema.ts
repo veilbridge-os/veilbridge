@@ -1522,6 +1522,7 @@ export interface components {
             egressIp?: string;
             /** Format: int64 */
             latencyMs?: number;
+            noRoute?: boolean;
             /** Format: int64 */
             port: number;
             rule?: components["schemas"]["RouteRule"];
