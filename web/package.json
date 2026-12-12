@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
+    "build:maps": "vite build --sourcemap hidden --outDir ../dist/web-maps --emptyOutDir",
     "preview": "vite preview",
     "gen-api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.ts",
     "lint": "biome check src",

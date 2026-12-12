@@ -124,3 +124,12 @@ jobs:
         run: |
           go build -trimpath -tags ui \
             -o /tmp/veilbridged-ui ./cmd/veilbridged
+
+      - name: Third-party notices can be generated
+        # What a release ships next to the binary. Running it here means a
+        # new dependency with an unreviewed license, or without a license
+        # text, fails on the pull request that adds it. See cmd/notices.
+        run: |
+          (cd web && npm run build:maps)
+          go run ./cmd/notices -out /tmp/THIRD_PARTY_NOTICES \
+            -binary /tmp/veilbridged-ui

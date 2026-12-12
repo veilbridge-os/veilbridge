@@ -125,6 +125,14 @@ part of CI. Without a router, `-demo` runs the panel anywhere.
 - Make sure `go vet`, `go test`, `npm run lint`, and `npm run build` pass — these
   are exactly what CI runs (on `ubuntu-24.04` runners).
 - Describe *what* changed and *why*; note anything you verified by hand.
+- **A new dependency ships inside the binary**, Go module and npm package
+  alike, so its license ships with us. CI generates the third-party notices
+  ([`internal/notices`](./internal/notices)) and fails when a dependency has
+  no license text, or one that is not a plain MIT, BSD or Apache-2.0 text.
+  Copyleft code cannot be linked into an MIT binary. If the tool stops on
+  something else - an unusual license file, another permissive license - read
+  it, say in the pull request what it is and why it is fine, and record it as
+  the README there describes.
 
 ## License
 
