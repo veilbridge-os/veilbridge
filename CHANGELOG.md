@@ -208,6 +208,15 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   table now shows only when it fits beside the menu; with less room, gateway,
   connection and metric fold into one line under the destination, as on a
   tablet.
+- On the firewall screen the lists ran past their cards at several window
+  widths (from about 700 to 780 px, and from 900 to 1220 px with the menu
+  open): the rule actions at laptop widths, the port forwards and the zones on
+  a small laptop or a tablet held sideways. The tables now change shape by the
+  room the screen has beside the menu, not by the window; the zones keep a
+  table on a tablet, with their names wrapping. A long rule action ("Block
+  without answering") or zone state ("not in use") on the firewall screen, and
+  "waiting for the domain filter" on the routing rules screen, wrap inside
+  their column instead of running over the next one.
 - **The API description lists the errors of the network reads** (#2,
   contributed in #5). `GET /network/wan` and `GET /network/lan` answer 404 when
   the router has no uplink or no local network, but the description only had a

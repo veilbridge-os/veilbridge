@@ -994,6 +994,7 @@ const discard = () => run('discard', () => api.discardStaged())
   display: flex;
   flex-direction: column;
   gap: 14px;
+  container: vb-fw / inline-size;
 }
 .vb-fw__head {
   display: flex;
@@ -1108,18 +1109,20 @@ const discard = () => run('discard', () => api.discardStaged())
 
 /* Lists are a grid of rows rather than el-table: the same markup restacks
    into cards on a phone (no sideways scrolling that hides the actions), and
-   a rule row can be dragged. */
+   a rule row can be dragged. Rows reach the card's edges: the margin undoes
+   the card's 16px padding. */
 .vb-fw__list {
   display: flex;
   flex-direction: column;
-  margin: 0 -20px;
+  margin: 0 -16px;
   font-size: 13px;
+  container-type: inline-size;
 }
 .vb-fw__row {
   display: grid;
   align-items: center;
   gap: 8px 14px;
-  padding: 8px 20px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .vb-fw__row:last-child {
@@ -1158,8 +1161,14 @@ const discard = () => run('discard', () => api.discardStaged())
 .vb-fw__list--rules .vb-fw__row--sys {
   grid-template-columns: 20px 36px 1fr auto;
 }
+/* The state column is fixed, not `auto`: "not in use" is wider than
+   "working", and every row is its own grid, so an `auto` column would shift
+   the other columns row by row. */
 .vb-fw__list--zones .vb-fw__row {
-  grid-template-columns: minmax(150px, 1.4fr) minmax(90px, 1fr) minmax(90px, 1fr) minmax(90px, 1fr) minmax(150px, 1.4fr) auto;
+  grid-template-columns: minmax(120px, 1.4fr) minmax(90px, 1fr) minmax(90px, 1fr) minmax(90px, 1fr) minmax(120px, 1.4fr) 120px;
+}
+.vb-fw__list--zones .vb-fw__row > :last-child {
+  justify-self: end;
 }
 .vb-fw__label {
   display: none;
@@ -1188,6 +1197,18 @@ const discard = () => run('discard', () => api.discardStaged())
   display: flex;
   justify-content: flex-end;
   flex-wrap: nowrap;
+}
+/* A long action ("Block without answering") or zone state ("not in use")
+   wraps inside its column instead of running over the next one; the panel's
+   font is not bundled, so its width differs from system to system. */
+.vb-fw__cell--action .el-tag.el-tag,
+.vb-fw__list--zones .el-tag.el-tag {
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  line-height: 1.3;
+  white-space: normal;
 }
 .vb-fw__acts .el-button + .el-button {
   margin-left: 2px;
@@ -1230,8 +1251,11 @@ const discard = () => run('discard', () => api.discardStaged())
   color: var(--el-color-danger);
 }
 
-/* Middle widths: the rules lose their separate name column. */
-@media (width <= 1100px) {
+/* Less room than the full rule row needs: the rules lose their separate name
+   column. The room is the list's, not the window's: the menu beside it takes
+   its share. 916px is the full row at its narrowest (measured: the action
+   tag wraps in its 110px, the four buttons keep theirs). */
+@container (width < 916px) {
   .vb-fw__list--rules .vb-fw__row {
     grid-template-columns: 20px 32px 48px minmax(0, 1fr) minmax(0, 1.2fr) auto;
   }
@@ -1265,8 +1289,12 @@ const discard = () => run('discard', () => api.discardStaged())
   }
 }
 
-/* A phone: every list becomes cards, and actions get their words back. */
-@media (width <= 700px) {
+/* Less room than a table needs: every list becomes cards, and actions get
+   their words back. The room is the screen's, not the window's: from 901px
+   the menu takes its share. Below 734px of screen (732 of list) the zones,
+   the widest table at its narrowest, would not fit: 630px of columns, five
+   gaps (70) and the padding (32). */
+@container vb-fw (width < 734px) {
   .vb-fw__nowide {
     display: none;
   }
@@ -1345,6 +1373,9 @@ const discard = () => run('discard', () => api.discardStaged())
   .vb-fw__label {
     display: inline;
   }
+}
+/* The dialogs are as wide as the window allows, not as the screen. */
+@media (width <= 700px) {
   .vb-fw__grid {
     grid-template-columns: minmax(0, 1fr);
   }

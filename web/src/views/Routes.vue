@@ -1266,6 +1266,17 @@ async function checkRow(r: RuleStatus, target?: string) {
   padding: 12px 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
+/* A long state ("waiting for the domain filter") wraps inside its column
+   instead of running over the next one; the panel's font is not bundled, so
+   its width differs from system to system. */
+.vb-rr__state .el-tag.el-tag {
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  line-height: 1.3;
+  white-space: normal;
+}
 .vb-rr__row--th {
   display: none;
   font-size: 11px;
