@@ -3,12 +3,14 @@ package openwrt
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"runtime"
 	"strconv"
 	"strings"
@@ -45,6 +47,11 @@ type systemManager struct {
 	procCPU    func() float64
 	procUptime func() int64
 	procMem    func() (used, total int64)
+	// run is the seam Diagnostics runs ping and traceroute through. Tests
+	// replace it; production uses runCommand and its allow-list.
+	run commandRunner
+	// diagBudget bounds a whole Diagnostics call; zero means diagnosticsBudget.
+	diagBudget time.Duration
 	// wanIP caches "what is our public address", because the only way to
 	// learn it is to ask somebody outside this device. See cachedEgress.
 	wanMu   sync.Mutex
@@ -141,18 +148,101 @@ func (m *systemManager) ProbePath(target string, expected core.Target) (core.Pat
 	return probe, nil
 }
 
+// The diagnostics programs, by full path like every program this package
+// runs: busybox applets on both supported OpenWrt branches.
+const (
+	pingProgram        = "/bin/ping"
+	tracerouteProgram  = "/bin/traceroute"
+	traceroute6Program = "/bin/traceroute6"
+)
+
+// diagnosticsBudget bounds ping and traceroute together, below the time a
+// client waits for an HTTP answer.
+const diagnosticsBudget = 15 * time.Second
+
 func (m *systemManager) Diagnostics(target string) (string, error) {
+	target = strings.TrimSpace(target)
 	if !validHost(target) {
 		return "", fmt.Errorf("openwrt: invalid diagnostics target %q", target)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	// -c 4: four pings, bounded. ping must be on PATH.
-	out, err := exec.CommandContext(ctx, "ping", "-c", "4", target).CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("openwrt: ping %q: %w", target, err)
+	budget := m.diagBudget
+	if budget == 0 {
+		budget = diagnosticsBudget
 	}
-	return string(out), nil
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	runner := m.run
+	if runner == nil {
+		runner = runCommand
+	}
+	// A command the time limit killed exits with "signal: killed", like any
+	// other non-zero exit; ctx is what tells the two apart.
+	run := func(name string, args ...string) ([]byte, error) {
+		if ctx.Err() != nil {
+			return nil, errDiagNoTime
+		}
+		out, err := runner(ctx, name, args...)
+		if err != nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return out, err
+	}
+	// An unreachable host is when a traceroute matters most, so a command that
+	// ran and exited non-zero is a result, not a failure: its output goes back.
+	// Only a target nothing could run against is an error.
+	// ping: -c 4 four pings, -W 1 wait 1s after the last (busybox waits 10s by
+	// default, which ate most of the budget for an unreachable host).
+	pingOut, pingErr := run(pingProgram, "-c", "4", "-W", "1", target)
+	// Bound traceroute so a 30-hop default cannot outlive the HTTP request.
+	// -n numeric, -m 8 hops, -w 1s per probe, -q 1 probe per hop.
+	traceBin := tracerouteProgram
+	if ip := net.ParseIP(target); ip != nil && ip.To4() == nil {
+		traceBin = traceroute6Program
+	}
+	traceOut, traceErr := run(traceBin, "-n", "-m", "8", "-w", "1", "-q", "1", target)
+
+	var b strings.Builder
+	writeDiagSection(&b, path.Base(pingProgram), pingOut, pingErr)
+	writeDiagSection(&b, path.Base(traceBin), traceOut, traceErr)
+	if !diagStarted(pingErr) && !diagStarted(traceErr) {
+		return b.String(), fmt.Errorf("openwrt: diagnostics %q: ping: %v; %s: %v", target, pingErr, traceBin, traceErr)
+	}
+	return b.String(), nil
+}
+
+// diagRan reports whether a diagnostics command ran to its own end: no error,
+// or a non-zero exit, which for ping and traceroute means "no answer".
+func diagRan(err error) bool {
+	var exit *exec.ExitError
+	return err == nil || errors.As(err, &exit)
+}
+
+// errDiagNoTime: the budget was spent before a command could start.
+var errDiagNoTime = errors.New("no time left")
+
+// diagStarted reports whether a command got to run at all: it ran to its end,
+// or the time limit stopped it.
+func diagStarted(err error) bool {
+	return diagRan(err) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// writeDiagSection appends one command's output under a header, and says so
+// when the command could not run or was stopped by the time limit.
+func writeDiagSection(b *strings.Builder, name string, out []byte, err error) {
+	b.WriteString("=== " + name + " ===\n")
+	b.Write(out)
+	if len(out) > 0 && out[len(out)-1] != '\n' {
+		b.WriteByte('\n')
+	}
+	switch {
+	case diagRan(err):
+	case errors.Is(err, context.DeadlineExceeded):
+		b.WriteString("(stopped: time limit reached)\n")
+	case errors.Is(err, errDiagNoTime):
+		b.WriteString("(not run: time limit reached)\n")
+	default:
+		b.WriteString("(could not run: " + err.Error() + ")\n")
+	}
 }
 
 // tunnelEngineKind names the engine in use by what it can do, not by what it
@@ -427,9 +517,14 @@ func (m *systemManager) egressViaInterface(ifname string) string {
 }
 
 // validHost rejects shell-dangerous input for the ping exec (host or IP only).
+// A leading '-' would be read as an option, and no host name starts with one;
+// a ':' belongs only in an IPv6 address, not a "name:port".
+// Callers trim the target first, and pass on the trimmed value.
 func validHost(s string) bool {
-	s = strings.TrimSpace(s)
-	if s == "" || len(s) > 255 {
+	if s == "" || len(s) > 255 || s[0] == '-' {
+		return false
+	}
+	if strings.Contains(s, ":") && net.ParseIP(s) == nil {
 		return false
 	}
 	for _, r := range s {

@@ -212,6 +212,17 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   `PUT /network/lan`; 401 (not signed in) for all four. The API framework adds
   500 to each, and 422 to the `PUT`. A test makes each answer the panel's code
   gives happen and checks that the description lists it.
+- **Diagnostics runs a traceroute too** (#1, contributed in #4). It promised
+  ping and traceroute but ran only ping, so an unreachable host never showed
+  where the packets stop. After four pings it now traces up to eight hops
+  (`traceroute6` for an IPv6 address), and both share the same 15 seconds. A
+  host that does not answer is a result, not an error: the answer carries both
+  outputs, where before it was an error with no output at all. When nothing
+  answers, ping gives up one second after its last packet instead of ten,
+  which left the traceroute no time. When the time runs out, the output says
+  which command it stopped. A target that starts with a dash, which ping would
+  have read as an option, or a name with a port, is refused before anything
+  runs.
 
 ## [0.2.0] — 2026-12-14
 
