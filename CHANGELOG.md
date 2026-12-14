@@ -50,6 +50,20 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   (it followed the browser's, e.g. "08:22 PM" in a Russian panel).
 
 ### Fixed
+- "In the network now" on the local network screen counted address leases, so
+  a phone that left an hour ago was still counted there while the devices
+  screen showed it away (#60). Both screens now count the same devices — the
+  ones the access points and the bridge hear — and say "nobody" instead of
+  "0 devices".
+
+## [0.2.0] — 2026-12-14
+
+The first stable release of the `v0.2` line, built from the `release/v0.2`
+branch: the daemon of `v0.2.0-beta3`, and packages and a release that carry
+the license texts of everything compiled in. Everything `v0.2` adds since
+`v0.1.2` is in the pre-release sections below.
+
+### Fixed
 - **The licenses of what is inside the binary now come with it** (#63). The
   packages install `/usr/share/doc/veilbridge/LICENSE` and
   `THIRD_PARTY_NOTICES`, and both files are attached to every release next to
@@ -58,11 +72,6 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   web panel; it is generated from the build and checked against the built
   binaries, so it cannot fall behind them. Until now the binaries and
   packages carried no license text at all.
-- "In the network now" on the local network screen counted address leases, so
-  a phone that left an hour ago was still counted there while the devices
-  screen showed it away (#60). Both screens now count the same devices — the
-  ones the access points and the bridge hear — and say "nobody" instead of
-  "0 devices".
 
 ## [0.2.0-beta3] — 2026-10-10 — pre-release
 
@@ -388,6 +397,7 @@ First public release.
 - `-demo` mode, `-version`, static binaries for amd64 and arm64 with the UI embedded.
 
 [Unreleased]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-beta1...HEAD
+[0.2.0]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-beta3...v0.2.0
 [0.2.0-beta3]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-beta2...v0.2.0-beta3
 [0.2.0-beta2]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-beta1...v0.2.0-beta2
 [0.2.0-beta1]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-alpha2...v0.2.0-beta1
