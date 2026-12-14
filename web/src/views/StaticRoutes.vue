@@ -639,12 +639,14 @@ const discard = () => run('discard', () => api.discardStaged())
 }
 
 /* A grid of rows, not el-table: the same markup restacks into cards on a
-   phone, with the actions kept (the firewall screen does the same). */
+   phone, with the actions kept (the firewall screen does the same). Rows
+   reach the card's edges: the margin undoes the card's 16px padding. */
 .vb-rt__list {
   display: flex;
   flex-direction: column;
-  margin: 0 -20px;
+  margin: 0 -16px;
   font-size: 13px;
+  container-type: inline-size;
 }
 .vb-rt__row {
   display: grid;
@@ -653,7 +655,7 @@ const discard = () => run('discard', () => api.discardStaged())
   grid-template-columns: 48px 150px minmax(130px, 1fr) minmax(130px, 1fr) minmax(140px, 1fr) 64px minmax(160px, 1.6fr) 84px;
   align-items: center;
   gap: 8px 14px;
-  padding: 8px 20px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .vb-rt__row--th {
@@ -728,9 +730,12 @@ const discard = () => run('discard', () => api.discardStaged())
   margin: -6px 0 16px;
 }
 
-/* A tablet: gateway, connection and metric fold into one line under the
-   destination; their own columns go away, headers included. */
-@media (width <= 1100px) {
+/* Less room than the full table needs: gateway, connection and metric fold
+   into one line under the destination; their own columns go away, headers
+   included. The room is the list's, not the window's: the menu beside it
+   takes its share. 1036px is the full row at its narrowest: the column
+   minimums (906), seven gaps (98) and the padding (32). */
+@container (width < 1036px) {
   .vb-rt__row {
     grid-template-columns: 48px 150px minmax(0, 1.2fr) minmax(0, 1fr) 84px;
   }

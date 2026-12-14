@@ -203,6 +203,11 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   length ("/24"), and a gateway no longer runs over the next column at laptop
   widths. On a phone the search in the header is an icon button. The router's
   name in the header stays on one line, with an ellipsis when it is too long.
+- On the static routes screen the edit and delete buttons ran past the card
+  at laptop widths (from about 1100 to 1360 px, with the menu open). The full
+  table now shows only when it fits beside the menu; with less room, gateway,
+  connection and metric fold into one line under the destination, as on a
+  tablet.
 - **The API description lists the errors of the network reads** (#2,
   contributed in #5). `GET /network/wan` and `GET /network/lan` answer 404 when
   the router has no uplink or no local network, but the description only had a
