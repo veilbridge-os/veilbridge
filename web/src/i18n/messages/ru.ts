@@ -270,7 +270,6 @@ const ru: MessageSchema = {
     checking: 'проверяем…',
     lastKnown: 'последнее известное значение',
     frozenHint: 'Связи с устройством нет: показано последнее известное состояние.',
-    loadWindow: 'загрузка за 3 минуты · живой буфер устройства',
   },
   units: { kb: 'КБ', mb: 'МБ', gb: 'ГБ' },
   time: {
@@ -298,13 +297,6 @@ const ru: MessageSchema = {
   },
   dashboard: {
     tunnelUp: 'туннель работает',
-    egressTunnel: 'Выход (туннель)',
-    noTunnel: 'нет туннеля',
-    direct: 'Напрямую',
-    directWan: 'Прямой WAN',
-    cpu: 'ЦП',
-    memory: 'Память',
-    up: 'аптайм',
   },
   nodes: {
     importConfig: 'Импорт конфига',

@@ -172,6 +172,17 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   quiet track with the chosen one set apart, so it no longer competes with the
   main button; tags and messages are outlined in their own colour, and no text
   is smaller than 12 px.
+- The dashboard follows the new mockups: tiles open the screen they are about
+  where there is one,
+  the larger numbers carry their unit once, memory and space are explained only
+  when they run low, and a phone gets the short facts. The tunnel's
+  states are told apart: traffic past the tunnel, a server that stopped
+  answering, an exit that could not be found out, a connection that leads only
+  to private networks (such as a workplace's, where silence while idle is no
+  fault), a tunnel that is not up and one that is off; before, most of them
+  read "past the tunnel". While something is still being read, or could not
+  be, the dashboard says that and not "no nodes yet". Sizes
+  are in the panel's language.
 - `GET /system` has `egressCheck` while a tunnel is up: `measured` when
   `egressIP` came back through the tunnel, `failed` when nobody answered
   through it, `offline` when nobody answers without it either (no internet or
@@ -216,10 +227,18 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   length ("/24"), and a gateway no longer runs over the next column at laptop
   widths. On a phone the search in the header is an icon button. The router's
   name in the header stays on one line, with an ellipsis when it is too long.
+- The dashboard said the traffic of the devices goes out directly even when
+  routing rules send it through the VPN (#65). It now says what the rules do, by
+  the state the router reports: none, some networks, the whole internet, or
+  rules that do not work - and that the networks of the connection itself are
+  open without rules.
 - When the VPN server or the internet stopped answering, the panel said "no
   connection to the device": the live updates waited up to 45 seconds for a
   public address, and news of an undone change waited with them. Now only the
   first one waits, two seconds at most.
+- A failed "Check the tunnel" showed nothing (#66): it now says the check did
+  not run and why. When the session has ended, every screen now goes to the
+  login page, which says so; before, the screen stayed without its menu.
 - The question before deleting a rule or a node had no window: it was bare
   text over the corner of the page. The short messages on the nodes and login
   screens had the same fault.

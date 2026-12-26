@@ -30,15 +30,16 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError, api, type Device, type DeviceList } from '@/api/client'
 import VbIcon from '@/components/VbIcon.vue'
-import { fmtTraffic } from '@/lib/bytes'
+import { useBytes } from '@/lib/bytes'
 import { useDuration } from '@/lib/duration'
 import { overnight, scheduleWords, WEEKDAYS } from '@/lib/schedule'
 import { rememberNames } from '@/stores/deviceNames'
 import { refreshStaged, useLive } from '@/stores/live'
 
-const { t, n, locale } = useI18n()
+const { t, locale } = useI18n()
 const { applyState, stale, lastUpdate, can } = useLive()
 const { fmtAgo, fmtDuration } = useDuration()
+const { fmtTraffic } = useBytes()
 
 const list = ref<DeviceList | null>(null)
 const loaded = ref(false)
@@ -313,7 +314,7 @@ const canWake = computed(() => !!list.value?.wakeControl)
 const traffic = computed(() => list.value?.traffic ?? null)
 const inetCol = computed(() => canBlock.value || !!traffic.value)
 const trafficLine = (d: Device) =>
-  t('dev.rxtx', { rx: fmtTraffic(n, d.rxBytes), tx: fmtTraffic(n, d.txBytes) })
+  t('dev.rxtx', { rx: fmtTraffic(d.rxBytes), tx: fmtTraffic(d.txBytes) })
 const trafficSince = computed(() => {
   const tr = traffic.value
   if (!tr) return ''

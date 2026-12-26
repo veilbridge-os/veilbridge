@@ -271,7 +271,6 @@ const en = {
     checking: 'checking…',
     lastKnown: 'last known value',
     frozenHint: 'No connection to the device: this is the last known state.',
-    loadWindow: 'load over 3 minutes · live buffer of the device',
   },
   units: { kb: 'KB', mb: 'MB', gb: 'GB' },
   time: {
@@ -299,13 +298,6 @@ const en = {
   },
   dashboard: {
     tunnelUp: 'tunnel works',
-    egressTunnel: 'Egress (tunnel)',
-    noTunnel: 'no tunnel',
-    direct: 'Direct',
-    directWan: 'Direct WAN',
-    cpu: 'CPU',
-    memory: 'Memory',
-    up: 'up',
   },
   nodes: {
     importConfig: 'Import config',

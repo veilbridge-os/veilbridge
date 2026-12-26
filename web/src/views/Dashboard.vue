@@ -1,38 +1,63 @@
 <script setup lang="ts">
-// Dashboard (M2.4), built to design/02_dashboard.result.html.
+// Dashboard (M2.4), built to the Dash-* artboards.
 //
 // The rule the whole screen obeys: never assert without showing the proof
 // (D-5, NFR-5). "Traffic goes through the tunnel" is only ever printed next to
-// the two addresses that differ, and a tile with nothing to fill it is not
-// drawn at all — the unfillable ones are listed in one honest block instead.
+// the two addresses that differ, or to the note that there is only one, and a
+// tile with nothing to fill it is not drawn at all — the unfillable ones are
+// listed in one honest block instead.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
+  ApiError,
   api,
   type DeviceList,
   type NodeWithStatus,
   type PathProbe,
+  type RulesStatus,
   type WANStatus,
 } from '@/api/client'
-import { fmtTraffic } from '@/lib/bytes'
+import VbIcon from '@/components/VbIcon.vue'
+import { useBytes } from '@/lib/bytes'
 import { useDuration } from '@/lib/duration'
+import {
+  devicesSaid,
+  exitSaid,
+  probeSaid,
+  type Said,
+  statusUnread,
+  type TunnelState,
+  tunnelState,
+} from '@/lib/egress'
 import { useLive } from '@/stores/live'
 
-const { t, n } = useI18n()
+const { t, n, locale } = useI18n()
 const router = useRouter()
 const { system, samples, stale, capability } = useLive()
 // Durations are formatted in one place for the whole panel: the internet
 // screen shows "how long has this been up" as well, and a second copy of the
 // pluralisation rules would drift where nobody reads.
-const { fmtDuration } = useDuration()
+const { fmtAgo, fmtDuration } = useDuration()
+const { fmtTraffic, fmtPair } = useBytes()
 
 const wan = ref<WANStatus | null>(null)
-const wanLoaded = ref(false)
-const nodes = ref<NodeWithStatus[]>([])
-const nodesLoaded = ref(false)
+/** "missing" is the router's own answer; a request that failed says nothing
+ * about the uplink. */
+const wanState = ref<'loading' | 'ok' | 'missing' | 'failed'>('loading')
+const nodes = ref<NodeWithStatus[] | null>(null)
+const nodesFailed = ref(false)
 const probe = ref<PathProbe | null>(null)
+/** What was asked about: without a tunnel, or with one that has no exit, a
+ * direct answer is no fault. */
+const probedTunnel = ref<TunnelState>('loading')
+const probedAt = ref('')
 const probing = ref(false)
+/** Why the check did not run: a failed request must not look like one that
+ * was never made (#66). */
+const probeError = ref<{ text: string; tech?: string } | null>(null)
+const rules = ref<RulesStatus | null>(null)
+const rulesLoaded = ref(false)
 
 // The uplink and the node list are not in the live stream: they change when a
 // person changes them, not three times a minute. Polling them slowly costs
@@ -41,27 +66,50 @@ const probing = ref(false)
 const SLOW_POLL_MS = 15_000
 let poll = 0
 
-async function loadSlow() {
+/** Each answer lands on its own: a slow one must not hold the others back. */
+async function loadWan() {
   try {
+    // null is the router's answer "no uplink"; see api.wan.
     wan.value = await api.wan()
+    wanState.value = wan.value ? 'ok' : 'missing'
   } catch {
-    // Leave the last known uplink on screen; the banner already says the
-    // device is unreachable.
-  } finally {
-    wanLoaded.value = true
+    // The last known uplink stays; "there is none" is not kept without an answer.
+    if (wanState.value !== 'ok') wanState.value = 'failed'
   }
+}
+async function loadNodes() {
   try {
     nodes.value = await api.listNodes()
-  } catch {
-    // Same reasoning.
-  } finally {
-    nodesLoaded.value = true
+    nodesFailed.value = false
+  } catch (e) {
+    nodesFailed.value = true
+    // The router answered and could not tell: the old list, with its "5
+    // seconds ago", is no longer known. With no link the banner says it.
+    if (e instanceof ApiError) nodes.value = null
   }
+}
+async function loadRules() {
+  try {
+    rules.value = await api.routesStatus()
+  } catch {
+    // An old answer about the rules is a claim about traffic: drop it.
+    rules.value = null
+  } finally {
+    rulesLoaded.value = true
+  }
+}
+async function loadDevices() {
   try {
     devices.value = await api.devices()
   } catch {
-    // Same reasoning: the top list keeps its last reading.
+    // The top list keeps its last reading.
   }
+}
+function loadSlow() {
+  void loadWan()
+  void loadNodes()
+  void loadRules()
+  void loadDevices()
 }
 
 // "Who uses the most" (#56, D-92): the same counters as the devices screen,
@@ -78,40 +126,143 @@ const top = computed(() => {
 const topMax = computed(() => top.value[0]?.total || 1)
 
 onMounted(() => {
-  void loadSlow()
+  loadSlow()
   poll = window.setInterval(loadSlow, SLOW_POLL_MS)
 })
 onUnmounted(() => window.clearInterval(poll))
 
-const activeNode = computed(() => nodes.value.find((x) => x.status?.active))
+const activeNode = computed(() => nodes.value?.find((x) => x.status?.active))
 const loading = computed(() => system.value === null)
 
-/** tunnelState collapses the egress question into one answer, because two
- * indicators that can disagree teach the user to trust neither. */
-const tunnelState = computed<'up' | 'past' | 'down' | 'none'>(() => {
-  if (nodesLoaded.value && nodes.value.length === 0) return 'none'
-  if (!activeNode.value) return 'down'
-  return system.value?.tunnelUp ? 'up' : 'past'
+const activeStatus = computed(() => activeNode.value?.status)
+const handshakeAge = computed(() => activeStatus.value?.handshakeAgeSec ?? -1)
+
+/** What may be said is decided in lib/egress.ts, where every combination has
+ * a test; this screen only words it. */
+const tunnel = computed(() =>
+  tunnelState({
+    nodes: nodes.value,
+    nodesFailed: nodesFailed.value,
+    rules: rules.value,
+    rulesLoaded: rulesLoaded.value,
+    tunnelUp: system.value?.tunnelUp,
+    egressCheck: system.value?.egressCheck,
+  }),
+)
+const exit = computed(() =>
+  exitSaid(tunnel.value, activeStatus.value, !!system.value?.wanIP, system.value?.egressCheck),
+)
+/** Without nodes the first thing to do is to add one: the rules are mentioned
+ * only when there are some. */
+const traffic = computed(() => {
+  if (!rulesLoaded.value || tunnel.value === 'loading') return null
+  const said = devicesSaid(rules.value, tunnel.value)
+  return tunnel.value === 'none' && said.key === 'tiles.devicesDirect' ? null : said
+})
+/** Said once: the sentence above the footer may be about it already. */
+const showHandshake = computed(
+  () => ['up', 'past', 'checking'].includes(tunnel.value) && !statusUnread(activeStatus.value),
+)
+/** Shown in place of the address when there is none to show. */
+const exitWord = computed(() => {
+  switch (tunnel.value) {
+    case 'silent':
+      return t('tiles.noAnswer')
+    case 'blind':
+      return t('tiles.noExit')
+    case 'nets':
+      return t('tiles.netsTitle')
+    case 'checking':
+      return t('tiles.exitChecking')
+    default:
+      return ''
+  }
+})
+function rowHandshake(row: NodeWithStatus): string {
+  const st = row.status
+  if (!st?.active) return ''
+  if (statusUnread(st)) return t('tiles.statusUnreadShort')
+  return st.handshakeAgeSec < 0
+    ? t('tiles.handshakeNever')
+    : t('tiles.handshakeAgo', { ago: fmtAgo(st.handshakeAgeSec) })
+}
+const probeVerdict = computed(() => probeSaid(probe.value?.actualVia ?? '', probedTunnel.value))
+function words(s: Said): string {
+  return s.count === undefined ? t(s.key, s.params ?? {}) : t(s.key, s.params ?? {}, s.count)
+}
+
+/** A state with nothing to measure: a title, a sentence and a way on. */
+const emptyTile = computed(() => {
+  switch (tunnel.value) {
+    case 'none':
+      return { title: t('tiles.noNodes'), text: t('tiles.noNodesHint'), action: t('tiles.addNode') }
+    case 'off':
+      return { title: t('tiles.offTitle'), text: t('tiles.offHint'), action: t('tiles.openNodes') }
+    case 'down': {
+      const name = rules.value?.connection.name
+      return {
+        title: t('tiles.downTitle'),
+        text: name ? t('tiles.downHint', { node: name }) : t('tiles.downHintNoName'),
+        tech: rules.value?.connection.detail,
+        action: t('tiles.openNodes'),
+      }
+    }
+    case 'unknown':
+      return { title: t('tiles.nodesUnknown'), text: '', action: t('tiles.openNodes') }
+    default:
+      return null
+  }
+})
+
+interface Mark {
+  type: 'success' | 'danger' | 'warning' | 'info'
+  icon: string
+  word: string
+}
+const tunnelMark = computed<Mark | null>(() => {
+  // With no link nothing is known about now, and the banner above says so.
+  if (stale.value) return null
+  switch (tunnel.value) {
+    case 'up':
+      return { type: 'success', icon: 'check', word: t('dashboard.tunnelUp') }
+    case 'past':
+      return { type: 'danger', icon: 'alert', word: t('tiles.pastTunnel') }
+    case 'silent':
+      return { type: 'warning', icon: 'alert', word: t('tiles.tunnelSilent') }
+    case 'blind':
+      return { type: 'warning', icon: 'alert', word: t('tiles.tunnelBlind') }
+    case 'nets':
+      return { type: 'info', icon: 'node', word: t('tiles.tunnelNets') }
+    case 'down':
+      return { type: 'warning', icon: 'alert', word: t('tiles.tunnelDown') }
+    case 'off':
+      return { type: 'info', icon: 'alert', word: t('tiles.tunnelOff') }
+    default:
+      return null
+  }
+})
+
+/** Other interfaces with a route to the internet. */
+const others = computed(() => Math.max(0, (wan.value?.candidates?.length ?? 1) - 1))
+
+const pickedBy = computed(() =>
+  wan.value?.selectedBy === 'name' ? 'tiles.pickedByName' : 'tiles.pickedFirst',
+)
+
+const PROTO: Record<string, string> = {
+  dhcp: 'tiles.protoDhcp',
+  static: 'tiles.protoStatic',
+  pppoe: 'tiles.protoPppoe',
+}
+const channel = computed(() => {
+  const i = wan.value?.interface
+  if (!i) return ''
+  const key = PROTO[i.proto ?? '']
+  return [i.name, key ? t(key) : i.proto].filter(Boolean).join(' · ')
 })
 
 const engineUserspace = computed(() => system.value?.tunnelEngine === 'userspace')
 const kernelTun = computed(() => capability('kernel-tun'))
-
-function fmtBytes(bytes?: number): string {
-  if (!bytes) return '0'
-  const mb = bytes / 1024 / 1024
-  if (mb >= 1024) return `${n(Math.round((mb / 1024) * 10) / 10)} GB`
-  return `${n(Math.round(mb))} MB`
-}
-
-function fmtAgo(seconds?: number): string {
-  if (seconds === undefined || seconds < 0) return t('tiles.handshakeNever')
-  if (seconds < 60) return t('time.secondsAgo', { n: seconds }, seconds)
-  const mins = Math.floor(seconds / 60)
-  if (mins < 60) return t('time.minutesAgo', { n: mins }, mins)
-  const hours = Math.floor(mins / 60)
-  return t('time.hoursAgo', { n: hours }, hours)
-}
 
 const memPercent = computed(() => {
   const s = system.value
@@ -120,8 +271,15 @@ const memPercent = computed(() => {
 })
 // Thresholds are stated, not felt: a router sitting at 74% is healthy, and
 // colouring that red would train the operator to ignore the colour.
-const memStatus = computed(() => (memPercent.value > 92 ? 'exception' : undefined))
-const memTag = computed(() => (memPercent.value <= 85 ? 'tiles.memoryNormal' : ''))
+const memLevel = computed(() =>
+  memPercent.value > 92
+    ? ({ tag: 'danger', bar: 'exception', word: 'tiles.memoryFull' } as const)
+    : memPercent.value > 85
+      ? ({ tag: 'warning', bar: 'warning', word: 'tiles.memoryHigh' } as const)
+      : ({ tag: 'success', bar: 'success', word: 'tiles.memoryNormal' } as const),
+)
+const mem = computed(() => fmtPair(system.value?.memUsed, system.value?.memTotal))
+const storage = computed(() => fmtPair(system.value?.storageUsed, system.value?.storageTotal))
 
 // storageUsed is optional in the contract (a platform may not know it), so
 // the absent case is an explicit zero rather than a silent NaN in a bar.
@@ -154,14 +312,40 @@ const sparkline = computed(() => {
     .join(' ')
 })
 
+const cpu = computed(() => {
+  const v = samples.value.map((p) => p.cpuPercent ?? 0)
+  if (v.length < 2) return null
+  const r = (x: number) => n(Math.round(x * 10) / 10)
+  return { max: r(Math.max(...v)), now: r(v[v.length - 1] ?? 0) }
+})
+
+/** The router asks three sites for each of the two addresses, five seconds
+ * for a site at most. A lost link gives no answer at all, and the button must not spin for ever. */
+const PROBE_LIMIT_MS = 60_000
+class ProbeTimeout extends Error {}
+
 async function checkPath() {
+  let timer = 0
   probing.value = true
+  probedTunnel.value = tunnel.value
   probe.value = null
+  probeError.value = null
   try {
-    probe.value = await api.probe('example.com', tunnelState.value === 'up' ? 'tunnel' : 'direct')
-  } catch {
-    probe.value = null
+    const answer = await Promise.race([
+      api.probe('example.com', tunnel.value === 'up' ? 'tunnel' : 'direct'),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new ProbeTimeout()), PROBE_LIMIT_MS)
+      }),
+    ])
+    probe.value = answer
+    probedAt.value = new Date().toLocaleTimeString(locale.value)
+  } catch (e) {
+    if (e instanceof ProbeTimeout) probeError.value = { text: t('tiles.probeTimeout') }
+    else if (!(e instanceof ApiError)) probeError.value = { text: t('tiles.probeNoLink') }
+    // On 401 the panel leaves for the login screen, which says why.
+    else if (e.status !== 401) probeError.value = { text: t('tiles.probeServer'), tech: e.message }
   } finally {
+    window.clearTimeout(timer)
     probing.value = false
   }
 }
@@ -171,16 +355,11 @@ async function checkPath() {
   <div class="vb-dash">
     <div class="vb-dash__head">
       <h1>{{ t('shell.dashboard') }}</h1>
-      <el-tag v-if="tunnelState === 'up'" type="success" size="large">
-        {{ t('dashboard.tunnelUp') }}
-      </el-tag>
-      <el-tag v-else-if="tunnelState === 'past'" type="danger" size="large">
-        {{ t('tiles.pastTunnel') }}
-      </el-tag>
-      <el-tag v-else-if="tunnelState === 'down'" type="warning" size="large">
-        {{ t('tiles.tunnelDown') }}
+      <el-tag v-if="!loading && tunnelMark" :type="tunnelMark.type">
+        <VbIcon :name="tunnelMark.icon" size="sm" />{{ tunnelMark.word }}
       </el-tag>
       <el-button type="primary" :loading="probing" class="vb-dash__probe" @click="checkPath">
+        <VbIcon v-if="!probing" name="target" size="sm" class="vb-dash__btnico" />
         {{ probing ? t('tiles.checking') : t('tiles.checkPath') }}
       </el-button>
     </div>
@@ -190,13 +369,31 @@ async function checkPath() {
          verdict is said about the tunnel and nothing more (#49, D-79/D-83). -->
     <el-alert
       v-if="probe"
-      class="vb-dash__probe-result"
-      :type="probe.actualVia === 'tunnel' ? 'success' : 'warning'"
-      :closable="true"
-      :title="probe.actualVia === 'tunnel' ? t('tiles.probeViaTunnel') : t('tiles.probeNotViaTunnel')"
-      :description="probe.detail"
+      class="vb-dash__result"
+      :type="probeVerdict.type"
+      :title="t(probeVerdict.key)"
       show-icon
-    />
+      @close="probe = null"
+    >
+      <p v-if="probeVerdict.type !== 'info'">{{ t('tiles.probeScope') }}</p>
+      <p class="vb-dash__tech">
+        {{ t('tiles.probeAt', { time: probedAt }) }}
+        <template v-if="probe.detail"> · <code>{{ probe.detail }}</code></template>
+      </p>
+    </el-alert>
+    <el-alert
+      v-else-if="probeError"
+      class="vb-dash__result"
+      type="error"
+      :title="t('tiles.probeFailed')"
+      show-icon
+      @close="probeError = null"
+    >
+      <p>
+        {{ probeError.text }}
+        <code v-if="probeError.tech">{{ probeError.tech }}</code>
+      </p>
+    </el-alert>
 
     <div v-if="loading" class="vb-grid">
       <el-card v-for="i in 6" :key="i" class="vb-tile" shadow="never">
@@ -204,212 +401,277 @@ async function checkPath() {
       </el-card>
     </div>
 
-    <div v-else class="vb-grid">
+    <div v-else class="vb-grid" :class="{ 'is-stale': stale }">
       <!-- Egress: one question, one answer, with the proof beside it. -->
-      <el-card class="vb-tile vb-tile--wide" shadow="never">
+      <el-card
+        class="vb-tile vb-tile--wide"
+        :class="{
+          'is-danger': tunnel === 'past',
+          'is-warn': tunnel === 'silent' || (tunnel === 'up' && engineUserspace),
+        }"
+        shadow="never"
+      >
         <div class="vb-tile__head">
-          <span class="vb-tile__title">{{ t('tiles.egress') }}</span>
-          <el-tag v-if="activeNode" size="small">{{ activeNode.node.name }}</el-tag>
+          <VbIcon name="globe" class="vb-tile__ico" />
+          <h2 class="vb-tile__title">{{ t('tiles.egress') }}</h2>
+          <el-tag v-if="tunnel === 'up' && activeNode" :type="stale ? 'info' : 'success'">
+            {{ t('tiles.via', { node: activeNode.node.name }) }}
+          </el-tag>
+          <RouterLink class="vb-tile__go" to="/nodes" :aria-label="t('tiles.open', { screen: t('nav.nodes') })">
+            <VbIcon name="chev" size="sm" />
+          </RouterLink>
         </div>
 
-        <template v-if="tunnelState === 'none'">
-          <el-empty :description="t('tiles.noNodes')" :image-size="64">
-            <p class="vb-tile__hint">{{ t('tiles.noNodesHint') }}</p>
-            <el-button type="primary" @click="router.push('/nodes')">
-              {{ t('tiles.addNode') }}
-            </el-button>
-          </el-empty>
-        </template>
+        <el-skeleton v-if="tunnel === 'loading'" :rows="2" animated />
+        <div v-else-if="emptyTile" class="vb-tile__empty">
+          <VbIcon name="node" size="xl" class="vb-tile__emptyico" />
+          <strong>{{ emptyTile.title }}</strong>
+          <p v-if="emptyTile.text">{{ emptyTile.text }}</p>
+          <p v-if="emptyTile.tech">
+            {{ t('tiles.deviceSays') }} <code>{{ emptyTile.tech }}</code>
+          </p>
+          <el-button type="primary" @click="router.push('/nodes')">
+            <VbIcon v-if="tunnel === 'none'" name="plus" size="sm" class="vb-dash__btnico" />
+            {{ emptyTile.action }}
+          </el-button>
+        </div>
 
         <template v-else>
-          <div class="vb-tile__value">{{ system?.egressIP || '—' }}</div>
-          <div class="vb-tile__sub">
-            {{ stale ? t('tiles.lastKnown') : t('tiles.egressAddr') }}
+          <div class="vb-tile__line">
+            <template v-if="exitWord">
+              <span class="vb-tile__value vb-tile__value--words">{{ exitWord }}</span>
+              <span class="vb-tile__sub">
+                {{ t('tiles.noAnswerNode', { node: activeNode?.node.name }) }}
+              </span>
+            </template>
+            <template v-else>
+              <span class="vb-tile__value vb-tile__value--exit">{{ system?.egressIP || '—' }}</span>
+              <span class="vb-tile__sub">
+                {{ stale ? t('tiles.lastKnown') : t('tiles.egressAddr') }}
+              </span>
+            </template>
           </div>
 
-          <el-alert
-            v-if="tunnelState === 'up'"
-            class="vb-tile__proof"
-            type="success"
-            :closable="false"
-            :description="t('tiles.egressProof', { direct: system?.wanIP })"
-            show-icon
-          />
-          <el-alert
-            v-else-if="tunnelState === 'past'"
-            class="vb-tile__proof"
-            type="error"
-            :closable="false"
-            :description="t('tiles.pastTunnelHint', { node: activeNode?.node.name })"
-            show-icon
-          />
-          <!-- The exit above is measured from the tunnel itself; the devices
-               on the network do not take it until routing is fixed (#47).
-               Said here, next to the address, because this is where people
-               read "am I protected" (#49). -->
-          <el-alert
-            class="vb-tile__proof"
-            type="warning"
-            :closable="false"
-            :description="t('tiles.devicesDirect')"
-            show-icon
-          />
-          <el-button link type="primary" class="vb-tile__link" @click="router.push('/routes')">
-            {{ t('tiles.devicesDirectLink') }} →
-          </el-button>
+          <!-- With no link every sentence below would be about the past. -->
+          <el-alert v-if="stale" role="note"
+            class="vb-tile__proof" type="info" :closable="false">
+            {{ t('tiles.frozenHint') }}
+          </el-alert>
+          <el-alert v-else-if="exit" role="note"
+            class="vb-tile__proof" :type="exit.type" :closable="false" show-icon>
+            <i18n-t v-if="exit.key === 'tiles.egressProof'" :keypath="exit.key" tag="span" scope="global">
+              <template #direct><code>{{ system?.wanIP }}</code></template>
+            </i18n-t>
+            <template v-else>{{
+              t(exit.key, { node: activeNode?.node.name, ago: fmtAgo(handshakeAge) })
+            }}</template>
+            <template v-if="exit.tech">
+              <br />{{ t('tiles.deviceSays') }} <code>{{ exit.tech }}</code>
+            </template>
+          </el-alert>
+        </template>
 
-          <div class="vb-tile__foot">
-            <!-- "never" is a sentence of its own: wrapped in "handshake {ago}" it
-                 read "handshake no handshake yet". -->
-            <span>{{
-              (activeNode?.status?.handshakeAgeSec ?? -1) < 0
-                ? t('tiles.handshakeNever')
-                : t('tiles.handshakeAgo', { ago: fmtAgo(activeNode?.status?.handshakeAgeSec) })
-            }}</span>
-            <span>{{ engineUserspace ? t('tiles.engineUserspace') : t('tiles.engineKernel') }}</span>
-            <span v-if="activeNode?.status">
-              {{
-                t('tiles.rxtx', {
-                  rx: fmtBytes(activeNode.status.rxBytes),
-                  tx: fmtBytes(activeNode.status.txBytes),
-                })
-              }}
-            </span>
-          </div>
+        <template v-if="!stale">
+          <!-- The exit above is measured from the tunnel itself; whether the
+               devices take it is the rules' business. Said here, next to the
+               address, because this is where people read "am I protected". -->
+          <el-alert v-if="traffic" role="note"
+            class="vb-tile__proof" :type="traffic.type" :closable="false">
+            {{ words(traffic) }}
+            <template v-if="traffic.also">{{ t('tiles.devicesAlsoNets', { nets: traffic.also }) }}</template>
+            <template v-if="traffic.tech">
+              {{ t('tiles.deviceSays') }} <code>{{ traffic.tech }}</code>
+            </template>
+            {{ ' ' }}
+            <RouterLink to="/routes" class="vb-tile__inlink">{{ t('tiles.devicesDirectLink') }}</RouterLink>
+          </el-alert>
 
           <!-- The fallback engine is a real limitation, so it is stated in the
                panel's own words; the device node and the package name stay in
                the technical detail (D-3/D-17). -->
-          <el-alert
-            v-if="engineUserspace"
-            class="vb-tile__proof"
-            type="warning"
-            :closable="false"
-            :title="t('tiles.engineUserspaceHint')"
-            show-icon
-          >
-            <el-collapse v-if="kernelTun?.detail">
-              <el-collapse-item :title="t('details')">
-                <code>{{ kernelTun.detail }}</code>
-              </el-collapse-item>
-            </el-collapse>
+          <el-alert v-if="activeNode && engineUserspace" role="note"
+            class="vb-tile__proof" type="warning" :closable="false">
+            {{ t('tiles.engineUserspaceHint') }}
+            <template v-if="kernelTun?.detail">
+              {{ t('tiles.deviceSays') }} <code>{{ kernelTun.detail }}</code>
+            </template>
           </el-alert>
         </template>
+
+        <div v-if="activeNode" class="vb-tile__foot">
+          <!-- "never" is a sentence of its own: wrapped in "handshake {ago}" it
+               read "handshake no handshake yet". -->
+          <span v-if="showHandshake">{{
+            handshakeAge < 0
+              ? t('tiles.handshakeNever')
+              : t('tiles.handshakeAgo', { ago: fmtAgo(handshakeAge) })
+          }}</span>
+          <span>{{ engineUserspace ? t('tiles.engineUserspace') : t('tiles.engineKernel') }}</span>
+          <span v-if="activeNode.status" class="vb-tile__roomy">
+            {{
+              t('tiles.rxtx', {
+                rx: fmtTraffic(activeNode.status.rxBytes),
+                tx: fmtTraffic(activeNode.status.txBytes),
+              })
+            }}
+          </span>
+        </div>
       </el-card>
 
       <!-- Internet: the uplink, and which rule identified it. -->
-      <el-card class="vb-tile" shadow="never">
+      <el-card
+        class="vb-tile"
+        :class="{ 'is-warn': wanState === 'missing' || (wan && wan.selectedBy !== 'default-route') }"
+        shadow="never"
+      >
         <div class="vb-tile__head">
-          <span class="vb-tile__title">{{ t('tiles.internet') }}</span>
+          <VbIcon name="plug" class="vb-tile__ico" />
+          <h2 class="vb-tile__title">{{ t('tiles.internet') }}</h2>
+          <el-tag v-if="wanState === 'missing'" type="warning">{{ t('tiles.noUplinkTag') }}</el-tag>
+          <RouterLink class="vb-tile__go" to="/internet" :aria-label="t('tiles.open', { screen: t('tiles.internet') })">
+            <VbIcon name="chev" size="sm" />
+          </RouterLink>
         </div>
-        <template v-if="wanLoaded && !wan">
-          <div class="vb-tile__value vb-tile__value--muted">{{ t('tiles.noUplink') }}</div>
-          <p class="vb-tile__hint">{{ t('tiles.noUplinkHint') }}</p>
+        <template v-if="wanState === 'missing'">
+          <div class="vb-tile__value vb-tile__value--words">{{ t('tiles.noUplink') }}</div>
+          <el-alert role="note"
+            class="vb-tile__proof" type="warning" :closable="false">
+            {{ t('tiles.noUplinkHint') }}
+          </el-alert>
         </template>
         <template v-else>
           <div class="vb-tile__value">{{ system?.wanIP || '—' }}</div>
-          <div class="vb-tile__sub">{{ t('tiles.internetDirect') }}</div>
-          <dl v-if="wan" class="vb-kv">
-            <dt>{{ t('tiles.channel') }}</dt>
-            <dd>{{ wan.interface.name }} · {{ wan.interface.proto }}</dd>
-            <dt>{{ t('tiles.gateway') }}</dt>
-            <dd>{{ wan.interface.gateway || '—' }}</dd>
-            <dt>{{ t('tiles.resolvers') }}</dt>
-            <dd>{{ wan.interface.dns?.join(', ') || '—' }}</dd>
-          </dl>
+          <p class="vb-tile__sub vb-tile__roomy">{{ system?.egressCheck === 'offline' ? t('tiles.lastKnown') : t('tiles.internetDirect') }}</p>
           <!-- When more than one interface has a default route, the choice was
                made by a rule and not by measurement. Saying so is the whole
                point of selectedBy. -->
           <el-alert
             v-if="wan && wan.selectedBy !== 'default-route'"
+            role="note"
             class="vb-tile__proof"
             type="warning"
             :closable="false"
-            :description="t('tiles.pickedByName', { n: (wan.candidates?.length ?? 1) - 1 })"
             show-icon
-          />
+          >
+            {{ t(pickedBy, { n: others }, others) }}
+          </el-alert>
+          <p v-if="wan" class="vb-tile__sub vb-tile__short">{{ t('tiles.channelLine', { channel }) }}</p>
+          <p v-if="wanState === 'failed'" class="vb-tile__sub">{{ t('tiles.uplinkUnknown') }}</p>
+          <dl v-if="wan" class="vb-kv vb-tile__roomy">
+            <dt>{{ t('tiles.channel') }}</dt>
+            <dd>{{ channel }}</dd>
+            <dt>{{ t('tiles.gateway') }}</dt>
+            <dd class="vb-mono">{{ wan.interface.gateway || '—' }}</dd>
+            <dt>{{ t('tiles.resolvers') }}</dt>
+            <dd class="vb-mono">{{ wan.interface.dns?.join(', ') || '—' }}</dd>
+          </dl>
         </template>
       </el-card>
 
       <el-card class="vb-tile" shadow="never">
         <div class="vb-tile__head">
-          <span class="vb-tile__title">{{ t('tiles.device') }}</span>
+          <VbIcon name="dev" class="vb-tile__ico" />
+          <h2 class="vb-tile__title">{{ t('tiles.device') }}</h2>
         </div>
         <div class="vb-tile__model">{{ system?.model || system?.hostname }}</div>
-        <div class="vb-tile__sub">{{ system?.firmware }} · {{ system?.kernel }}</div>
-        <div class="vb-tile__foot">
+        <p class="vb-tile__sub vb-mono">
+          {{ [system?.firmware, system?.kernel && t('tiles.kernel', { version: system.kernel })].filter(Boolean).join(' · ') }}
+        </p>
+        <div class="vb-tile__foot vb-tile__foot--ends">
           <span>{{ t('tiles.uptime', { duration: fmtDuration(system?.uptimeSec) }) }}</span>
           <span>{{ t('tiles.load', { value: n(system?.loadAvg?.[0] ?? 0) }) }}</span>
         </div>
-        <svg v-if="sparkline" class="vb-spark" viewBox="0 0 320 40" preserveAspectRatio="none">
-          <path :d="sparkline" fill="none" stroke="currentColor" stroke-width="1.5" />
-        </svg>
-        <div class="vb-tile__sub">{{ t('tiles.loadWindow') }}</div>
+        <template v-if="sparkline">
+          <svg class="vb-spark vb-tile__roomy" viewBox="0 0 320 40" preserveAspectRatio="none" aria-hidden="true">
+            <path :d="sparkline" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+          </svg>
+          <p v-if="cpu" class="vb-tile__sub vb-tile__roomy">{{ t('tiles.cpuWindow', cpu) }}</p>
+        </template>
       </el-card>
 
-      <el-card class="vb-tile" shadow="never">
+      <el-card v-if="system?.memTotal" class="vb-tile" shadow="never">
         <div class="vb-tile__head">
-          <span class="vb-tile__title">{{ t('tiles.memory') }}</span>
-          <el-tag v-if="memTag" size="small" type="success">{{ t(memTag) }}</el-tag>
+          <VbIcon name="mem" class="vb-tile__ico" />
+          <h2 class="vb-tile__title">{{ t('tiles.memory') }}</h2>
+          <el-tag :type="memLevel.tag">{{ t(memLevel.word) }}</el-tag>
         </div>
-        <div class="vb-tile__value">
-          {{ fmtBytes(system?.memUsed) }} / {{ fmtBytes(system?.memTotal) }}
-          <small>· {{ memPercent }}%</small>
+        <div class="vb-tile__line">
+          <span class="vb-tile__value">{{ mem.value }}</span>
+          <span class="vb-tile__sub">{{ t('tiles.usedPct', { unit: mem.unit, pct: memPercent }) }}</span>
         </div>
-        <el-progress :percentage="memPercent" :status="memStatus" :show-text="false" />
-        <p class="vb-tile__hint">{{ t('tiles.memoryHint') }}</p>
+        <el-progress :percentage="memPercent" :status="memLevel.bar" :stroke-width="8" :show-text="false" />
+        <p v-if="memPercent > 85" class="vb-tile__sub">{{ t('tiles.memoryHint') }}</p>
       </el-card>
 
       <el-card v-if="system?.storageTotal" class="vb-tile" shadow="never">
         <div class="vb-tile__head">
-          <span class="vb-tile__title">{{ t('tiles.storage') }}</span>
-          <el-tag :type="storageTight ? 'danger' : 'success'" size="small">
+          <VbIcon name="disk" class="vb-tile__ico" />
+          <h2 class="vb-tile__title">{{ t('tiles.storage') }}</h2>
+          <el-tag :type="storageTight ? 'danger' : 'success'" class="vb-tile__endtag">
             {{
               storageTight
                 ? t('tiles.storageAlmostFull')
-                : t('tiles.storageFree', { value: fmtBytes(storageFreeBytes) })
+                : t('tiles.storageFree', { value: fmtTraffic(storageFreeBytes) })
             }}
           </el-tag>
         </div>
-        <div class="vb-tile__value">
-          {{ fmtBytes(system?.storageUsed) }} / {{ fmtBytes(system?.storageTotal) }}
+        <div class="vb-tile__line">
+          <span class="vb-tile__value">{{ storage.value }}</span>
+          <span class="vb-tile__sub">{{ t('tiles.used', { unit: storage.unit }) }}</span>
         </div>
         <el-progress
           :percentage="storagePercent"
-          :status="storageTight ? 'exception' : undefined"
+          :status="storageTight ? 'exception' : 'success'"
+          :stroke-width="8"
           :show-text="false"
         />
-        <p class="vb-tile__hint">{{ t('tiles.storageHint') }}</p>
+        <p v-if="storageTight" class="vb-tile__sub">{{ t('tiles.storageHint') }}</p>
       </el-card>
 
-      <el-card v-if="nodes.length" class="vb-tile vb-tile--wide" shadow="never">
+      <el-card
+        v-if="nodes?.length"
+        class="vb-tile vb-tile--wide"
+        :class="{ 'vb-tile--full': !devices?.traffic }"
+        shadow="never"
+      >
         <div class="vb-tile__head">
-          <span class="vb-tile__title">{{ t('tiles.nodesTitle') }}</span>
-          <el-tag size="small">{{ t('tiles.nodesCount', { n: nodes.length }) }}</el-tag>
+          <VbIcon name="node" class="vb-tile__ico" />
+          <h2 class="vb-tile__title">{{ t('tiles.nodesTitle') }}</h2>
+          <el-tag type="info">{{ t('tiles.nodesCount', { n: nodes.length }) }}</el-tag>
+          <RouterLink class="vb-tile__go" to="/nodes" :aria-label="t('tiles.open', { screen: t('nav.nodes') })">
+            <VbIcon name="chev" size="sm" />
+          </RouterLink>
         </div>
         <!-- A list, not a table: at 360 a table can only scroll sideways,
              and the actions scroll out of reach with it. These rows wrap. -->
         <ul class="vb-nodes">
           <li v-for="row in nodes" :key="row.node.id" class="vb-nodes__row">
-            <span class="vb-nodes__name">{{ row.node.name }}</span>
+            <strong class="vb-nodes__name">{{ row.node.name }}</strong>
             <code class="vb-nodes__endpoint">{{ row.node.endpoint }}</code>
-            <span class="vb-nodes__hs">{{ fmtAgo(row.status?.handshakeAgeSec) }}</span>
-            <el-tag :type="row.status?.active ? 'success' : 'info'" size="small">
+            <!-- The router remembers handshakes of the running node only: about the
+                 others there is nothing to say. -->
+            <span class="vb-nodes__hs">{{ rowHandshake(row) }}</span>
+            <el-tag :type="row.status?.active && !stale ? 'success' : 'info'" class="vb-nodes__tag">
               {{ row.status?.active ? t('tiles.active') : t('tiles.standby') }}
             </el-tag>
           </li>
         </ul>
       </el-card>
 
-      <el-card v-if="devices?.traffic" class="vb-tile" shadow="never">
+      <el-card
+        v-if="devices?.traffic"
+        class="vb-tile vb-tile--top"
+        :class="{ 'vb-tile--full': !nodes?.length }"
+        shadow="never"
+      >
         <div class="vb-tile__head">
-          <span class="vb-tile__title">{{ t('tiles.topTitle') }}</span>
+          <h2 class="vb-tile__title">{{ t('tiles.topTitle') }}</h2>
         </div>
-        <p v-if="!top.length" class="vb-tile__hint">{{ t('tiles.topNone') }}</p>
+        <p v-if="!top.length" class="vb-tile__sub">{{ t('tiles.topNone') }}</p>
         <ul v-else class="vb-top">
           <li v-for="x in top" :key="x.d.mac" class="vb-top__row">
-            <span class="vb-top__name">{{ x.d.name || x.d.reportedName || x.d.mac }}</span>
-            <span class="vb-top__bytes">{{ fmtTraffic(n, x.total) }}</span>
+            <strong class="vb-top__name">{{ x.d.name || x.d.reportedName || x.d.mac }}</strong>
+            <span class="vb-top__bytes vb-mono">{{ fmtTraffic(x.total) }}</span>
             <el-progress
               class="vb-top__bar"
               :percentage="Math.round((x.total / topMax) * 100)"
@@ -418,36 +680,34 @@ async function checkPath() {
             />
           </li>
         </ul>
-        <div class="vb-tile__sub">
+        <p class="vb-tile__sub">
           {{
             devices.traffic.sinceBoot
               ? t('tiles.topSinceBoot')
               : t('tiles.topSinceLast', { duration: fmtDuration(devices.traffic.sinceSec) })
           }}
-        </div>
-        <el-alert
-          v-if="devices.traffic.partial"
-          class="vb-tile__proof"
-          type="warning"
-          :closable="false"
-          :description="t('tiles.topPartial')"
-          show-icon
-        />
-        <el-button link type="primary" class="vb-tile__link" @click="router.push('/devices')">
-          {{ t('tiles.topOpen') }} →
-        </el-button>
+        </p>
+        <el-alert v-if="devices.traffic.partial" role="note"
+            class="vb-tile__proof" type="warning" :closable="false" show-icon>
+          {{ t('tiles.topPartial') }}
+        </el-alert>
+        <RouterLink to="/devices" class="vb-tile__link">{{ t('tiles.topOpen') }} →</RouterLink>
       </el-card>
 
       <!-- Everything we cannot fill honestly, in one place instead of a grid
            of tiles full of dashes. -->
-      <el-card class="vb-tile vb-tile--wide vb-tile--later" shadow="never">
-        <strong>{{ t('tiles.laterTitle') }}:</strong> {{ t('tiles.later') }}
+      <el-card class="vb-tile vb-tile--full vb-tile--later vb-tile__roomy" shadow="never">
+        <VbIcon name="clock" class="vb-tile__ico" />
+        <span><strong>{{ t('tiles.laterTitle') }}:</strong> {{ t('tiles.later') }}</span>
       </el-card>
     </div>
   </div>
 </template>
 
 <style scoped>
+.vb-dash {
+  container-type: inline-size;
+}
 .vb-dash__head {
   display: flex;
   align-items: center;
@@ -459,23 +719,230 @@ async function checkPath() {
   margin: 0;
   font-size: 24px;
 }
+.vb-dash__head :deep(.el-tag__content) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .vb-dash__probe {
   margin-left: auto;
 }
-.vb-dash__probe-result {
+.vb-dash__btnico {
+  margin-right: 8px;
+}
+.vb-dash__result {
   margin-bottom: 16px;
+}
+.vb-dash__result p {
+  margin: 0;
+}
+.vb-dash__tech {
+  color: var(--vb-muted);
 }
 .vb-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 .vb-tile--wide {
   grid-column: span 2;
 }
+.vb-tile--full {
+  grid-column: 1 / -1;
+}
+.vb-tile.is-warn {
+  border-color: var(--vb-warn-line);
+}
+.vb-tile.is-danger {
+  border-color: var(--vb-danger-line);
+}
+/* No link: the last numbers stay, and look like the last ones. */
+.is-stale .vb-tile {
+  border-style: dashed;
+}
+.is-stale .vb-tile__value {
+  color: var(--vb-muted);
+}
+.vb-tile__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+.vb-tile__ico {
+  flex: none;
+  color: var(--vb-muted);
+}
+.is-warn > :deep(.el-card__body) > .vb-tile__head .vb-tile__ico {
+  color: var(--el-color-warning);
+}
+.is-danger > :deep(.el-card__body) > .vb-tile__head .vb-tile__ico {
+  color: var(--el-color-danger);
+}
+.vb-tile__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vb-muted);
+}
+.vb-tile__endtag {
+  margin-left: auto;
+}
+/* A node's name may be long, an IPv6 address always is. */
+.vb-tile__head .el-tag {
+  max-width: 100%;
+  min-width: 0;
+}
+.vb-tile__head :deep(.el-tag__content) {
+  /* Room for the tails of letters: what overflows is cut. */
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vb-tile__endtag.el-tag,
+.vb-tile__proof code {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+.vb-tile__proof :deep(.el-alert__content) {
+  min-width: 0;
+}
+/* A 44px target around a small arrow, without making the head taller. */
+.vb-tile__go {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -10px -14px -10px auto;
+  border-radius: 8px;
+  color: var(--vb-muted);
+}
+.vb-tile__go:hover {
+  color: var(--vb-accent-ink);
+}
+.vb-tile__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.vb-tile__line .vb-tile__sub {
+  margin: 0;
+}
+.vb-tile__value {
+  font-family: var(--el-font-family-mono, monospace);
+  font-size: 28px;
+  line-height: 36px;
+  overflow-wrap: anywhere;
+}
+.vb-tile__value--exit {
+  font-size: 36px;
+  line-height: 44px;
+}
+.vb-tile__value--words {
+  color: var(--vb-muted);
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: 600;
+}
+.vb-tile__model {
+  font-size: 15px;
+  font-weight: 600;
+}
+.vb-tile__sub {
+  margin: 4px 0 0;
+  color: var(--vb-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.vb-tile .el-progress {
+  margin: 8px 0;
+}
+.vb-tile__proof {
+  margin-top: 8px;
+}
+.vb-tile__inlink {
+  color: inherit;
+  white-space: nowrap;
+}
+.vb-tile__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 12px;
+  color: var(--vb-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.vb-tile__foot--ends {
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.vb-tile__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-bottom: -12px;
+  color: var(--vb-accent-ink);
+  text-decoration: none;
+}
+.vb-tile__link:hover {
+  text-decoration: underline;
+}
+.vb-tile__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  text-align: center;
+}
+.vb-tile__empty p {
+  max-width: 320px;
+  margin: 0 0 8px;
+  color: var(--vb-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.vb-tile__emptyico.vb-tile__emptyico {
+  font-size: 40px;
+  color: var(--vb-border-strong);
+}
+/* Shown only where the full details have no room. */
+.vb-tile__short {
+  display: none;
+}
+.vb-kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px 16px;
+  margin: 16px 0 0;
+  font-size: 13px;
+}
+.vb-kv dt {
+  color: var(--vb-muted);
+}
+.vb-kv dd {
+  margin: 0;
+  min-width: 0;
+  /* An IPv6 gateway or address is longer than the card is wide on a phone. */
+  overflow-wrap: anywhere;
+}
+.vb-spark {
+  display: block;
+  width: 100%;
+  height: 32px;
+  margin-top: 8px;
+  color: var(--el-color-primary);
+}
 .vb-top {
   list-style: none;
-  margin: 0 0 8px;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -484,90 +951,18 @@ async function checkPath() {
 .vb-top__row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 10px;
-  font-size: 13px;
+  gap: 4px 12px;
+  font-size: 14px;
 }
 .vb-top__name {
   overflow: hidden;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.vb-top__bytes {
-  font-variant-numeric: tabular-nums;
-}
-.vb-top__bar {
+.vb-top__bar.el-progress {
   grid-column: 1 / -1;
-}
-.vb-tile__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.vb-tile__title {
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--el-text-color-secondary);
-}
-.vb-tile__value {
-  font-family: var(--el-font-family-mono, monospace);
-  font-size: 28px;
-  line-height: 1.2;
-  word-break: break-all;
-}
-.vb-tile__value--muted {
-  color: var(--el-text-color-secondary);
-  font-size: 22px;
-}
-.vb-tile__value small {
-  font-size: 14px;
-  color: var(--el-text-color-secondary);
-}
-.vb-tile__model {
-  font-size: 18px;
-  font-weight: 600;
-}
-.vb-tile__sub,
-.vb-tile__hint {
-  margin: 6px 0 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-.vb-tile__proof {
-  margin-top: 10px;
-}
-.vb-tile__foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  margin-top: 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-.vb-kv {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 14px;
-  margin: 12px 0 0;
-  font-size: 13px;
-}
-.vb-kv dt {
-  color: var(--el-text-color-secondary);
-}
-.vb-kv dd {
   margin: 0;
-  min-width: 0;
-  font-family: var(--el-font-family-mono, monospace);
-  /* An IPv6 gateway or address is longer than the card is wide on a phone. */
-  overflow-wrap: anywhere;
-}
-.vb-spark {
-  display: block;
-  width: 100%;
-  height: 40px;
-  margin-top: 10px;
-  color: var(--el-color-primary);
 }
 .vb-nodes {
   margin: 0;
@@ -575,37 +970,105 @@ async function checkPath() {
   list-style: none;
 }
 .vb-nodes__row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  /* The last one is fixed: every row is its own grid. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 100px;
   align-items: center;
-  gap: 8px 14px;
-  padding: 10px 0;
-  border-top: 1px solid var(--el-border-color-lighter);
+  gap: 4px 16px;
+  padding: 12px;
+  font-size: 13px;
+}
+.vb-nodes__row + .vb-nodes__row {
+  border-top: 1px solid var(--vb-border);
 }
 .vb-nodes__name {
   font-weight: 600;
-  min-width: 120px;
+  overflow-wrap: anywhere;
 }
 .vb-nodes__endpoint {
-  font-size: 13px;
-  color: var(--el-text-color-regular);
-  word-break: break-all;
+  color: var(--vb-muted);
+  overflow-wrap: anywhere;
 }
 .vb-nodes__hs {
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  margin-left: auto;
+  color: var(--vb-muted);
+}
+.vb-nodes__tag {
+  justify-self: end;
 }
 .vb-tile--later {
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
+  color: var(--vb-muted);
+  font-size: 12px;
+  line-height: 18px;
 }
-@media (width <= 900px) {
-  .vb-tile--wide {
-    grid-column: span 1;
-  }
+.vb-tile--later :deep(.el-card__body) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 12px;
+}
+/* The room is the screen's, not the window's: the menu beside it takes its
+   share. */
+@container (width < 940px) {
   .vb-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .vb-tile--top {
+    grid-column: 1 / -1;
+  }
+}
+@container (width < 760px) {
+  .vb-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vb-tile--wide {
+    grid-column: auto;
+  }
+}
+/* A phone (artboard Dash-360): the check across the screen, short facts. */
+@container (width < 480px) {
+  .vb-grid {
+    gap: 8px;
+  }
+  .vb-dash__probe {
+    flex: 1 0 100%;
+  }
+  /* The arrow stays in the corner when a long tag takes the next line. */
+  .vb-tile__head {
+    position: relative;
+    flex-wrap: wrap;
+  }
+  .vb-tile__head:has(.vb-tile__go) {
+    padding-right: 32px;
+  }
+  .vb-tile__head:has(.vb-tile__endtag) {
+    flex-wrap: nowrap;
+  }
+  .vb-tile__go {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+  .vb-tile__roomy {
+    display: none;
+  }
+  .vb-tile__short {
+    display: block;
+  }
+  .vb-tile__value--exit {
+    font-size: 30px;
+    line-height: 40px;
+  }
+  .vb-nodes__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-inline: 0;
+  }
+  .vb-nodes__endpoint {
+    display: none;
+  }
+  .vb-nodes__hs {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    font-size: 12px;
   }
 }
 </style>
