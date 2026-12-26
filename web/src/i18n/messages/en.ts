@@ -130,13 +130,76 @@ const en = {
     egressAddr: 'how sites see traffic sent into the tunnel',
     egressProof:
       'The provider address is {direct}. The tunnel exit differs from it: the tunnel works.',
+    // What the rules do with the traffic of the devices, from the state the
+    // rules screen shows (#65).
     devicesDirect:
-      'Traffic of the devices on your network still goes out directly, not through the tunnel: routing rules do not send it there yet.',
+      'Traffic of the devices on your network goes out directly, not through the tunnel: no rule sends it there.',
+    devicesAll:
+      'The "whole internet" rule works: the router sends IPv4 traffic of the devices to “{name}”. It does not cover IPv6.',
+    devicesAllBoth:
+      'The "whole internet" rules for IPv4 and IPv6 work: the router sends the traffic of the devices to “{name}”.',
+    devicesAllBothExcept:
+      'The "whole internet" rules for IPv4 and IPv6 work: the router sends the traffic of the devices to “{name}”, except the networks with a "directly" rule.',
+    devicesAllExcept:
+      'The "whole internet" rule works: the router sends IPv4 traffic of the devices to “{name}”, except the networks with a "directly" rule. It does not cover IPv6.',
+    devicesSome:
+      'The router sends the traffic of {n} rule to “{name}”, the rest directly. | The router sends the traffic of {n} rules to “{name}”, the rest directly.',
+    devicesBlocked:
+      '{n} rule "through the connection" does not work: its traffic is blocked and does not go out directly. | {n} rules "through the connection" do not work: their traffic is blocked and does not go out directly.',
+    devicesPartly:
+      'Rules "through the connection" that work: {ok} of {total}. The reason is on the Rules screen.',
+    devicesOwnNets:
+      'Everything goes out directly except the networks of the connection itself ({nets}): the router sends those into it without rules.',
+    devicesAlsoNets: 'The networks of the connection itself ({nets}) go into it without rules.',
+    devicesSilent:
+      'The server does not answer: the traffic the router sends into the connection gets nowhere.',
+    devicesUnapplied:
+      'Changes of the rules are not applied yet. What works now is on the Rules screen.',
+    devicesUnknown: 'Could not find out whether the routing rules work.',
     devicesDirectLink: 'Routing rules',
     pastTunnel: 'past the tunnel',
     pastTunnelHint:
       'This is the same address as the direct provider egress: node “{node}” is active, but even traffic sent into the tunnel does not leave through it.',
-    tunnelDown: 'tunnel is down',
+    tunnelSilent: 'tunnel does not answer',
+    noAnswer: 'No answer',
+    noAnswerNode: 'connection “{node}”',
+    lastHandshake: 'Last handshake — {ago}.',
+    deviceSays: 'The device says:',
+    tunnelOff: 'no node is on',
+    tunnelDown: 'tunnel is not up',
+    tunnelBlind: 'exit not known',
+    noExit: 'Exit not known',
+    noExitOffline:
+      'The sites that report an address do not answer without the tunnel either: there seems to be no internet, or DNS does not work.',
+    probeUnproven: 'The check did not confirm an exit through the tunnel',
+    noExitNever:
+      'The sites that report an address did not answer through the tunnel. There has been no handshake yet.',
+    exitChecking: 'Finding out the address…',
+    tunnelNets: 'own networks only',
+    netsTitle: 'Own networks only',
+    netsLast:
+      'The connection leads to separate networks and has no exit to the internet. Last handshake — {ago}: while idle there may be none for long.',
+    netsNever:
+      'The connection leads to separate networks and has no exit to the internet. There has been no handshake yet: it comes when somebody opens one of these networks.',
+    devicesWide:
+      'The connection takes more than half of the IPv4 internet: the router sends that traffic to “{name}” without rules too.',
+    noExitHint:
+      'The sites that report an address did not answer through the tunnel. Last handshake — {ago}.',
+    statusUnread: 'Could not read the state of the connection.',
+    statusUnreadShort: 'state not read',
+    devicesRefused: 'The router cannot send the traffic of the devices into the connection.',
+    devicesBroken: 'The routing rules do not work as they are set up now.',
+    egressNoDirect:
+      'The provider address could not be found out: there is nothing to compare the exit with.',
+    downTitle: 'The tunnel is not up',
+    downHint: 'The connection “{node}” is chosen but not running.',
+    downHintNoName: 'No connection is running now.',
+    nodesUnknown: 'Could not read the list of nodes',
+    offTitle: 'The tunnel is off',
+    offHint: 'Nodes are set up, but none of them is on.',
+    openNodes: 'Open nodes',
+    via: 'through “{node}”',
+    open: 'Open: {screen}',
     noNodes: 'No nodes yet',
     noNodesHint:
       'Add a node — the settings file from your tunnel provider. The panel brings the tunnel up and shows its exit.',
@@ -144,19 +207,32 @@ const en = {
     internet: 'Internet',
     internetDirect: 'direct address, no tunnel',
     noUplink: 'No internet connection',
+    uplinkUnknown: 'Could not read the settings of the uplink.',
+    noUplinkTag: 'not connected',
     noUplinkHint:
       'No interface has received an address. This is a device state, not a panel failure.',
     channel: 'Channel',
+    channelLine: 'channel {channel}',
+    protoDhcp: 'address received automatically',
+    protoStatic: 'static address',
+    protoPppoe: 'PPPoE',
     gateway: 'Gateway',
     resolvers: 'DNS servers',
     pickedByName:
-      'The uplink was identified by its name; {n} other interfaces also have a route to the internet.',
+      'The uplink was identified by its name: {n} other interface also has a route to the internet. | The uplink was identified by its name: {n} other interfaces also have a route to the internet.',
+    pickedFirst:
+      'Several interfaces lead to the internet, the first one by name is shown: there is {n} other. | Several interfaces lead to the internet, the first one by name is shown: there are {n} others.',
     device: 'Device',
     uptime: 'up {duration}',
     load: 'load {value}',
-    loadWindow: 'load over 3 minutes · live buffer of the device',
+    kernel: 'kernel {version}',
+    cpuWindow: 'load over the last minutes: peak {max}% · now {now}%',
     memory: 'Memory',
     memoryNormal: 'normal for a router',
+    memoryHigh: 'memory is low',
+    memoryFull: 'memory is running out',
+    used: '{unit} used',
+    usedPct: '{unit} used · {pct}%',
     memoryHint: 'Up to 85% is normal, 85–92% is a warning, above 92% is red.',
     storage: 'Space for settings and apps',
     storageFree: '{value} free',
@@ -184,11 +260,20 @@ const en = {
     checkPath: 'Check the tunnel',
     probeViaTunnel: 'The tunnel works: traffic sent into it leaves through the node',
     probeNotViaTunnel: 'Nothing gets out through the tunnel',
+    probeScope: 'This check does not say whether the traffic of your devices goes through it.',
+    probeNoTunnel: 'The tunnel is not up: there is nothing to check',
+    probeNets: 'The connection has no exit to the internet: it leads to separate networks',
+    probeAt: 'checked at {time}',
+    probeFailed: 'The check did not run',
+    probeNoLink: 'The panel got no answer: there is no link to the router.',
+    probeTimeout: 'The router did not answer within a minute.',
+    probeServer: 'The router refused:',
     checking: 'checking…',
     lastKnown: 'last known value',
-    frozenHint:
-      'No connection to the device. The tile looks frozen, but not empty: the old numbers say more than dashes.',
+    frozenHint: 'No connection to the device: this is the last known state.',
+    loadWindow: 'load over 3 minutes · live buffer of the device',
   },
+  units: { kb: 'KB', mb: 'MB', gb: 'GB' },
   time: {
     secondsAgo: '{n} seconds ago | {n} second ago | {n} seconds ago',
     minutesAgo: '{n} minutes ago | {n} minute ago | {n} minutes ago',
@@ -213,9 +298,9 @@ const en = {
     sessionEnded: 'The session has ended: sign in again.',
   },
   dashboard: {
+    tunnelUp: 'tunnel works',
     egressTunnel: 'Egress (tunnel)',
     noTunnel: 'no tunnel',
-    tunnelUp: 'Tunnel up',
     direct: 'Direct',
     directWan: 'Direct WAN',
     cpu: 'CPU',
