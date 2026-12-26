@@ -88,6 +88,23 @@ type RouteRule struct {
 	Note string `json:"note,omitempty"`
 }
 
+// EgressCheck is the outcome of asking for our address through the tunnel.
+type EgressCheck string
+
+const (
+	// EgressMeasured: an answer came back through the tunnel.
+	EgressMeasured EgressCheck = "measured"
+	// EgressFailed: nobody answered through the tunnel, and without it they
+	// do.
+	EgressFailed EgressCheck = "failed"
+	// EgressOffline: nobody answers without the tunnel either: there is no
+	// internet, or no name resolution, and the tunnel was hardly asked.
+	EgressOffline EgressCheck = "offline"
+	// EgressPending: not asked yet, or the direct address to compare with is
+	// not known yet.
+	EgressPending EgressCheck = "pending"
+)
+
 // SystemInfo is the dashboard snapshot (FR-4). TunnelUp reflects whether traffic
 // actually flows through the tunnel, verified rather than assumed. See DESIGN §2.
 type SystemInfo struct {
@@ -116,8 +133,14 @@ type SystemInfo struct {
 	StorageTotal int64 `json:"storageTotal,omitempty"`
 	// WANIP is the direct egress (e.g. the RU ISP IP).
 	WANIP string `json:"wanIP,omitempty"`
-	// EgressIP is the actual egress through the active node.
+	// EgressIP is the actual egress through the active node. Without an answer
+	// through the tunnel it is the direct address: see EgressCheck.
 	EgressIP string `json:"egressIP,omitempty"`
+	// EgressCheck says what EgressIP is worth while a tunnel is up. Without it
+	// "past the tunnel" and "nothing came back" look the same: both report the
+	// direct address, and a connection to one network has no exit at all.
+	// Empty when no tunnel is up.
+	EgressCheck EgressCheck `json:"egressCheck,omitempty" enum:"measured,failed,offline,pending"`
 	// EgressGeo is human-readable, e.g. "NL / Amsterdam".
 	EgressGeo string `json:"egressGeo,omitempty"`
 	// TunnelUp reports whether traffic genuinely flows through the tunnel.

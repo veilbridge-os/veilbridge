@@ -172,6 +172,14 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   quiet track with the chosen one set apart, so it no longer competes with the
   main button; tags and messages are outlined in their own colour, and no text
   is smaller than 12 px.
+- `GET /system` has `egressCheck` while a tunnel is up: `measured` when
+  `egressIP` came back through the tunnel, `failed` when nobody answered
+  through it, `offline` when nobody answers without it either (no internet or
+  no DNS), `pending` until that is known. Unless it is `measured`, `egressIP`
+  is the direct address. The
+  addresses are asked for in the background, five seconds a site at most: the
+  provider's once a minute as before (every ten seconds while nobody answers), the tunnel's every 15 seconds instead of
+  with every update of the panel.
 
 ### Fixed
 - **A subnet rule "through the tunnel" now sends the traffic through the
@@ -208,6 +216,10 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   length ("/24"), and a gateway no longer runs over the next column at laptop
   widths. On a phone the search in the header is an icon button. The router's
   name in the header stays on one line, with an ellipsis when it is too long.
+- When the VPN server or the internet stopped answering, the panel said "no
+  connection to the device": the live updates waited up to 45 seconds for a
+  public address, and news of an undone change waited with them. Now only the
+  first one waits, two seconds at most.
 - The question before deleting a rule or a node had no window: it was bare
   text over the corner of the page. The short messages on the nodes and login
   screens had the same fault.

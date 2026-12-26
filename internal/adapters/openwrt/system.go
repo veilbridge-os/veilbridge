@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -52,13 +51,11 @@ type systemManager struct {
 	run commandRunner
 	// diagBudget bounds a whole Diagnostics call; zero means diagnosticsBudget.
 	diagBudget time.Duration
-	// wanIP caches "what is our public address", because the only way to
-	// learn it is to ask somebody outside this device. See cachedEgress.
-	wanMu   sync.Mutex
-	wanIP   string
-	wanAt   time.Time
-	wanTTL  time.Duration
-	nowFunc func() time.Time
+	// direct and exit remember the public addresses without and through the
+	// tunnel.
+	direct, exit addressMeter
+	// askDirect and askExit ask for them now, and may take their time.
+	askDirect, askExit func() string
 	// board is cached after the first successful read. A router does not
 	// change its model or firmware while running, and the dashboard polls.
 	boardOnce sync.Once
@@ -67,11 +64,17 @@ type systemManager struct {
 }
 
 func newSystemManager(v *vpnManager, bus *ubus.Client) *systemManager {
-	return &systemManager{
+	m := &systemManager{
 		vpn: v, platform: "openwrt", egress: egressIP, bus: bus,
 		procCPU: readLoadAsCPU, procUptime: readUptime, procMem: readMem,
-		wanTTL: time.Minute, nowFunc: time.Now,
+		direct: addressMeter{now: time.Now, fresh: time.Minute, retry: 10 * time.Second, stale: 3 * time.Minute, keepLast: true},
+		// Asked more often than the provider's address: this one answers
+		// "does the tunnel work".
+		exit: addressMeter{now: time.Now, fresh: 15 * time.Second, retry: 10 * time.Second, stale: 3 * time.Minute},
 	}
+	m.askDirect = func() string { return m.egress(http.DefaultClient.Do) }
+	m.askExit = m.askThroughTunnel
+	return m
 }
 
 func (m *systemManager) Info() (core.SystemInfo, error) {
@@ -86,25 +89,15 @@ func (m *systemManager) Info() (core.SystemInfo, error) {
 	info.TunnelEngine = tunnelEngineKind(m.vpn.engine)
 	m.enrich(&info)
 
-	// Direct WAN IP (no tunnel) — best effort, short timeout, and cached. See
-	// cachedEgress: this is the one part of the snapshot that leaves the
-	// device, and the snapshot is read on a timer.
-	info.WANIP = m.cachedEgress()
-
-	// If a tunnel is active, report its egress + that traffic flows through it.
-	// Userspace engines expose a Dialer; kernel engines (OpenWrt) a TUN interface.
-	switch d := m.vpn.activeDialer(); {
-	case d != nil:
-		info.EgressIP = m.egressVia(d)
-	default:
-		if tun := m.vpn.activeTunName(); tun != "" {
-			info.EgressIP = m.egressViaInterface(tun)
-		}
-	}
-	if info.EgressIP != "" {
-		info.TunnelUp = info.EgressIP != info.WANIP
-	} else {
-		info.EgressIP = info.WANIP
+	// The two public addresses, from the last background measurement: this
+	// call must not wait for anybody outside the device (see addressMeter).
+	direct, directKnown := m.directEgress()
+	info.WANIP = direct
+	info.EgressIP = direct
+	through, check := m.tunnelEgress(directKnown)
+	info.EgressCheck = check
+	if check == core.EgressMeasured {
+		info.EgressIP, info.TunnelUp = through, through != direct
 	}
 	return info, nil
 }
@@ -115,22 +108,16 @@ func (m *systemManager) Info() (core.SystemInfo, error) {
 func (m *systemManager) ProbePath(target string, expected core.Target) (core.PathProbe, error) {
 	probe := core.PathProbe{Target: target, ExpectedVia: expected}
 
-	direct := m.egress(http.DefaultClient.Do)
+	direct := m.askDirect()
 
-	// Resolve the tunnel egress regardless of engine type: userspace engines via
-	// their Dialer, kernel engines (OpenWrt) by binding to the tunnel interface.
-	dialer := m.vpn.activeDialer()
-	tun := m.vpn.activeTunName()
-	var through string
-	switch {
-	case dialer != nil:
-		through = m.egressVia(dialer)
-	case tun != "":
-		through = m.egressViaInterface(tun)
+	through := ""
+	active := m.vpn.upKey() != ""
+	if active {
+		through = m.askExit()
 	}
 
 	switch {
-	case dialer == nil && tun == "":
+	case !active:
 		// No tunnel up: everything goes direct.
 		probe.ActualVia = core.TargetDirect
 		probe.Detail = fmt.Sprintf("no active tunnel; egress=%s", direct)
@@ -287,34 +274,6 @@ func (m *systemManager) Vitals() (core.Vitals, error) {
 	return v, nil
 }
 
-// cachedEgress returns our public address, asking the outside world at most
-// once per TTL.
-//
-// Measured on the router, without this: the dashboard snapshot was being
-// sampled every 3 seconds, and conntrack showed a connection to the same
-// public-IP service every 3 seconds, forever. A VPN gateway that continuously
-// announces itself to a third party is the opposite of what it is for. One
-// probe a minute is enough for a field that only changes when the ISP
-// reconnects — and the live check a human asks for (ProbePath) deliberately
-// does NOT use this cache.
-func (m *systemManager) cachedEgress() string {
-	m.wanMu.Lock()
-	defer m.wanMu.Unlock()
-	now := m.nowFunc()
-	if m.wanIP != "" && now.Sub(m.wanAt) < m.wanTTL {
-		return m.wanIP
-	}
-	ip := m.egress(http.DefaultClient.Do)
-	if ip == "" {
-		// Keep the last known answer rather than blanking the field because
-		// one probe failed; but do not reset the clock, so the next call
-		// tries again.
-		return m.wanIP
-	}
-	m.wanIP, m.wanAt = ip, now
-	return ip
-}
-
 // --- ubus enrichment (M1.4) ---
 
 // enrich overlays what the device says about itself onto the /proc reading.
@@ -453,67 +412,6 @@ func loadToPercent(load1 float64) float64 {
 		pct = 100
 	}
 	return pct
-}
-
-// --- egress / http helpers ---
-
-// egressIP fetches our public IP as plain text via the given request function
-// (swap in a tunnel-dialing client to learn the tunnel egress).
-func egressIP(do func(*http.Request) (*http.Response, error)) string {
-	for _, url := range []string{"http://ifconfig.me/ip", "http://api.ipify.org", "http://icanhazip.com"} {
-		req, _ := http.NewRequest(http.MethodGet, url, nil)
-		req.Header.Set("User-Agent", "curl/8")
-		resp, err := do(req)
-		if err != nil {
-			continue
-		}
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
-		resp.Body.Close()
-		if ip := strings.TrimSpace(string(b)); net.ParseIP(ip) != nil {
-			return ip
-		}
-	}
-	return ""
-}
-
-// egressVia resolves the public IP reached through dialer's tunnel, using a
-// throwaway client whose idle connections are closed afterwards so repeated
-// dashboard polls don't leak transports/goroutines.
-func (m *systemManager) egressVia(d vpn.Dialer) string {
-	client := tunnelClient(d)
-	defer client.CloseIdleConnections()
-	return m.egress(client.Do)
-}
-
-// tunnelClient builds an HTTP client whose connections dial through the tunnel.
-func tunnelClient(d vpn.Dialer) *http.Client {
-	return &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return d.DialContext(ctx, network, addr)
-			},
-		},
-	}
-}
-
-// egressViaInterface resolves the public IP reached by binding outbound sockets
-// to the named OS interface (the kernel-engine equivalent of egressVia: kernel
-// tunnels have no Dialer, so we pin egress to awg0 instead). Returns "" if the
-// interface can't be bound or no IP comes back.
-func (m *systemManager) egressViaInterface(ifname string) string {
-	dialer := &net.Dialer{
-		Timeout: 15 * time.Second,
-		Control: bindToTunnel(ifname),
-	}
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			DialContext: dialer.DialContext,
-		},
-	}
-	defer client.CloseIdleConnections()
-	return m.egress(client.Do)
 }
 
 // validHost rejects shell-dangerous input for the ping exec (host or IP only).

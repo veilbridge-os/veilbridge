@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/veilbridge-os/veilbridge/internal/config"
@@ -28,6 +29,10 @@ type vpnManager struct {
 	router connectionRouter
 	// up tracks the ID of the node the engine is currently running, "" if down.
 	up string
+	// upSeq counts tunnels brought up: the same node is another tunnel the next
+	// time.
+	upSeq int
+	key   atomic.Value // string, see upKey
 	// upNets are the networks routed into the running connection's table,
 	// shown on the rules screen (#47).
 	upNets []string
@@ -112,7 +117,7 @@ func (m *vpnManager) RemoveNode(id string) error {
 	if m.up == id {
 		_ = m.engine.Down()
 		m.unroute()
-		m.up = ""
+		m.setUp("")
 	}
 	// Chosen but not up (still being brought back after a restart) counts
 	// too: a removed node must not stay the one to bring back.
@@ -149,7 +154,7 @@ func (m *vpnManager) activateLocked(id string) error {
 	if m.up != "" {
 		_ = m.engine.Down()
 		m.unroute()
-		m.up = ""
+		m.setUp("")
 	}
 	cfg := amneziawg.ToNodeConfig(sn.Endpoint, sn.Secret)
 	if err := m.engine.Up(cfg); err != nil {
@@ -162,7 +167,7 @@ func (m *vpnManager) activateLocked(id string) error {
 		m.unroute()
 		return fmt.Errorf("openwrt: activate %q: route the tunnel: %w", id, err)
 	}
-	m.up = id
+	m.setUp(id)
 	m.upNets = connectionNetworks(m.engine, cfg.AllowedIPs)
 	// Save only the choice, on a fresh read: bringing the tunnel up can take
 	// a while (DNS, routing), and writing back the document read before it
@@ -202,6 +207,26 @@ func (m *vpnManager) Status(id string) (core.NodeStatus, error) {
 		st.TxBytes = s.TxBytes
 	}
 	return st, nil
+}
+
+// setUp records which node is up; m.mu is held.
+func (m *vpnManager) setUp(id string) {
+	m.up = id
+	key := ""
+	if id != "" {
+		m.upSeq++
+		key = fmt.Sprintf("%s#%d", id, m.upSeq)
+	}
+	m.key.Store(key)
+}
+
+// upKey names the tunnel that is up now, differently each time one comes up;
+// empty when none is. It does not take m.mu: bringing a node up holds that for
+// as long as the name of its server takes to resolve, and the live stream
+// must not wait for it.
+func (m *vpnManager) upKey() string {
+	key, _ := m.key.Load().(string)
+	return key
 }
 
 // activeDialer returns the active tunnel's dialer (nil if down or kernel engine).

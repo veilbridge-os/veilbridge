@@ -1725,6 +1725,8 @@ export interface components {
             readonly $schema?: string;
             /** Format: double */
             cpuPercent: number;
+            /** @enum {string} */
+            egressCheck?: "measured" | "failed" | "offline" | "pending";
             egressGeo?: string;
             egressIP?: string;
             firmware?: string;

@@ -1653,6 +1653,13 @@ components:
         cpuPercent:
           format: double
           type: number
+        egressCheck:
+          enum:
+            - measured
+            - failed
+            - offline
+            - pending
+          type: string
         egressGeo:
           type: string
         egressIP:

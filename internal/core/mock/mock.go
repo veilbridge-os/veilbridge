@@ -190,6 +190,7 @@ func (System) Info() (core.SystemInfo, error) {
 		EgressIP:     "203.0.113.1",
 		EgressGeo:    "NL / Amsterdam",
 		TunnelUp:     true,
+		EgressCheck:  core.EgressMeasured,
 	}, nil
 }
 

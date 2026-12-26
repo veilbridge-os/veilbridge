@@ -71,7 +71,7 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 		}
 		return ""
 	}
-	pr.egressDirect = s.cachedEgress
+	pr.egressDirect = s.directEgressNow
 	r.probe = pr
 	r.statePath = appliedStatePath
 	r.loadApplied()

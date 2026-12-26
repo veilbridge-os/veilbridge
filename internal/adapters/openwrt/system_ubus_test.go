@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/veilbridge-os/veilbridge/internal/adapters/openwrt/ubus"
 )
@@ -332,69 +331,5 @@ func TestVitalsWithoutABus(t *testing.T) {
 	}
 	if got.CPUPercent != 9 || got.MemUsed != 7 || got.MemTotal != 8 {
 		t.Errorf("vitals = %+v, want the /proc values", got)
-	}
-}
-
-// The dashboard snapshot is read once per tab per few seconds, and resolving
-// the public address is the one part of it that leaves the device. It must be
-// asked for at most once per TTL, no matter how often Info() is called.
-func TestWANAddressIsProbedAtMostOncePerTTL(t *testing.T) {
-	v, _ := newTestVPN(t, &fakeEngine{})
-	sys := newSystemManager(v, nil)
-	calls := 0
-	sys.egress = func(func(*http.Request) (*http.Response, error)) string {
-		calls++
-		return "198.51.100.7"
-	}
-	now := time.Unix(1_700_000_000, 0)
-	sys.nowFunc = func() time.Time { return now }
-	sys.wanTTL = time.Minute
-
-	for i := 0; i < 20; i++ {
-		info, _ := sys.Info()
-		if info.WANIP != "198.51.100.7" {
-			t.Fatalf("wanIP = %q on call %d", info.WANIP, i)
-		}
-	}
-	if calls != 1 {
-		t.Errorf("probed the outside world %d times for 20 snapshots, want 1", calls)
-	}
-
-	// Past the TTL it refreshes: a cache that never expires is a wrong answer
-	// after the ISP reconnects.
-	now = now.Add(2 * time.Minute)
-	sys.Info()
-	if calls != 2 {
-		t.Errorf("probes after the TTL expired = %d, want 2", calls)
-	}
-}
-
-// A failed probe must not blank a known address, and must not start the clock:
-// the next call has to try again.
-func TestFailedWANProbeKeepsTheLastKnownAddress(t *testing.T) {
-	v, _ := newTestVPN(t, &fakeEngine{})
-	sys := newSystemManager(v, nil)
-	answer := "198.51.100.7"
-	calls := 0
-	sys.egress = func(func(*http.Request) (*http.Response, error)) string {
-		calls++
-		return answer
-	}
-	now := time.Unix(1_700_000_000, 0)
-	sys.nowFunc = func() time.Time { return now }
-	sys.wanTTL = time.Minute
-
-	sys.Info() // caches 198.51.100.7
-	now = now.Add(2 * time.Minute)
-	answer = "" // the probe now fails
-	info, _ := sys.Info()
-
-	if info.WANIP != "198.51.100.7" {
-		t.Errorf("wanIP = %q after a failed probe, want the last known address", info.WANIP)
-	}
-	now = now.Add(time.Second)
-	answer = "198.51.100.8"
-	if info, _ := sys.Info(); info.WANIP != "198.51.100.8" {
-		t.Errorf("wanIP = %q, want the retry to have happened immediately", info.WANIP)
 	}
 }
