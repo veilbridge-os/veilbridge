@@ -2,7 +2,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { api, type NodeWithStatus } from '@/api/client'
+import { ApiError, api, type NodeWithStatus } from '@/api/client'
 
 const { t } = useI18n()
 const nodes = ref<NodeWithStatus[]>([])
@@ -10,12 +10,18 @@ const loading = ref(false)
 const importOpen = ref(false)
 const confText = ref('')
 
+/** An ended session is explained on the login screen, not over it. */
+function complain(e: unknown, what = '') {
+  if (e instanceof ApiError && e.status === 401) return
+  ElMessage.error(`${what}${(e as Error).message}`)
+}
+
 async function refresh() {
   loading.value = true
   try {
     nodes.value = await api.listNodes()
   } catch (e) {
-    ElMessage.error((e as Error).message)
+    complain(e)
   } finally {
     loading.value = false
   }
@@ -30,7 +36,7 @@ async function doImport() {
     confText.value = ''
     refresh()
   } catch (e) {
-    ElMessage.error(`${t('nodes.importFailed')}: ${(e as Error).message}`)
+    complain(e, `${t('nodes.importFailed')}: `)
   }
 }
 
@@ -40,7 +46,7 @@ async function activate(id: string) {
     ElMessage.success(t('nodes.activated'))
     refresh()
   } catch (e) {
-    ElMessage.error(`${t('nodes.activateFailed')}: ${(e as Error).message}`)
+    complain(e, `${t('nodes.activateFailed')}: `)
   }
 }
 
@@ -56,7 +62,7 @@ async function remove(id: string) {
     await api.removeNode(id)
     refresh()
   } catch (e) {
-    ElMessage.error((e as Error).message)
+    complain(e)
   }
 }
 

@@ -210,6 +210,7 @@ const en = {
     password: 'Admin password',
     signIn: 'Sign in',
     failed: 'Login failed',
+    sessionEnded: 'The session has ended: sign in again.',
   },
   dashboard: {
     egressTunnel: 'Egress (tunnel)',

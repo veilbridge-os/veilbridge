@@ -3,7 +3,7 @@ import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { api } from '@/api/client'
+import { api, sessionEnded } from '@/api/client'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -28,6 +28,13 @@ async function submit() {
   <div class="vb-login">
     <el-card class="vb-login-card">
       <h2 style="margin-top: 0">{{ t('login.title') }}</h2>
+      <el-alert
+        v-if="sessionEnded"
+        type="warning"
+        :closable="false"
+        :title="t('login.sessionEnded')"
+        class="vb-login__ended"
+      />
       <el-form @submit.prevent="submit">
         <el-form-item>
           <el-input
@@ -55,5 +62,8 @@ async function submit() {
 }
 .vb-login-card {
   width: 320px;
+}
+.vb-login__ended {
+  margin-bottom: 16px;
 }
 </style>

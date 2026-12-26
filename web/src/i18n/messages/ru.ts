@@ -209,6 +209,7 @@ const ru: MessageSchema = {
     password: 'Пароль администратора',
     signIn: 'Войти',
     failed: 'Не удалось войти',
+    sessionEnded: 'Сессия закончилась — войдите снова.',
   },
   dashboard: {
     egressTunnel: 'Выход (туннель)',

@@ -73,7 +73,17 @@ const token = ref<string | null>(localStorage.getItem(TOKEN_KEY))
 export function getToken(): string | null {
   return token.value
 }
+/** The device refused the token the panel had: the login screen says so,
+ * instead of appearing out of nowhere. Signing out by hand is not this. */
+export const sessionEnded = ref(false)
+function endSession(refused: string | null) {
+  // A late answer to a request of the session before this one.
+  if (refused !== token.value) return
+  if (token.value) sessionEnded.value = true
+  clearToken()
+}
 function setToken(t: string) {
+  sessionEnded.value = false
   token.value = t
   localStorage.setItem(TOKEN_KEY, t)
 }
@@ -111,7 +121,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   })
 
   if (resp.status === 401) {
-    clearToken()
+    endSession(token)
     throw new ApiError(401, 'Unauthorized')
   }
   if (!resp.ok) {
@@ -347,7 +357,7 @@ export function openEvents(
         if (t) headers['Authorization'] = `Bearer ${t}`
         const resp = await fetch(`${BASE}/events`, { headers, signal: ctrl.signal })
         if (resp.status === 401) {
-          clearToken()
+          endSession(t)
           onStateChange?.(false, 'unauthorized')
           return
         }
