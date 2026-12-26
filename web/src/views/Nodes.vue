@@ -45,9 +45,13 @@ async function activate(id: string) {
 }
 
 async function remove(id: string) {
-  await ElMessageBox.confirm(t('nodes.confirmRemove'), t('nodes.confirm'), {
-    type: 'warning',
-  }).catch(() => 'cancel')
+  try {
+    await ElMessageBox.confirm(t('nodes.confirmRemove'), t('nodes.confirm'), {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
   try {
     await api.removeNode(id)
     refresh()
