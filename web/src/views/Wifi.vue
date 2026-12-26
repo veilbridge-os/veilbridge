@@ -1028,7 +1028,7 @@ function forgetGuestSecrets() {
 .vb-wifi {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 .vb-wifi__head,
 .vb-wifi__cardhead,
@@ -1093,7 +1093,7 @@ function forgetGuestSecrets() {
 }
 .vb-wifi__qrclosed small {
   color: var(--vb-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .vb-wifi__qrbtn {
   display: none;
@@ -1107,7 +1107,7 @@ function forgetGuestSecrets() {
 .vb-wifi__radios {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 .vb-wifi__country {
   display: flex;
@@ -1151,7 +1151,7 @@ function forgetGuestSecrets() {
   margin-left: 0;
 }
 .vb-wifi__btnico {
-  margin-right: 6px;
+  margin-right: 8px;
 }
 .vb-wifi__oneline {
   margin: 0 0 10px;

@@ -2,6 +2,11 @@ import { createApp } from 'vue'
 // Element Plus dark variables. They cost ~2 kB gzipped and are inert until
 // <html class="dark"> appears, so there is no reason to load them lazily.
 import 'element-plus/theme-chalk/dark/css-vars.css'
+// The screens import these two by name, and the resolver adds styles only to
+// what it imports itself. Without them a confirmation is bare text in the
+// corner of the page.
+import 'element-plus/theme-chalk/el-message.css'
+import 'element-plus/theme-chalk/el-message-box.css'
 // Our own tokens come AFTER Element Plus's, or its defaults win: the panel
 // rendered in Times with stock blue buttons until this file existed (M2.7).
 import '@/styles/tokens.css'

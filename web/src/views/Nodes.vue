@@ -79,16 +79,16 @@ onMounted(refresh)
     <el-table-column :label="t('nodes.name')" prop="node.name" />
     <el-table-column :label="t('nodes.endpoint')" prop="node.endpoint" />
     <el-table-column :label="t('nodes.engine')" prop="node.engine" width="120" />
-    <el-table-column :label="t('nodes.active')" width="90">
+    <el-table-column :label="t('nodes.active')" width="100">
       <template #default="{ row }">
         <el-tag v-if="row.status?.active" type="success" size="small">{{ t('nodes.active') }}</el-tag>
         <span v-else>—</span>
       </template>
     </el-table-column>
-    <el-table-column :label="t('nodes.handshake')" width="120">
+    <el-table-column :label="t('nodes.handshake')" width="140">
       <template #default="{ row }">{{ handshake(row as NodeWithStatus) }}</template>
     </el-table-column>
-    <el-table-column :label="t('nodes.actions')" width="200">
+    <el-table-column :label="t('nodes.actions')" width="210">
       <template #default="{ row }">
         <el-button size="small" type="primary" @click="activate(row.node.id)">{{ t('nodes.activate') }}</el-button>
         <el-button size="small" type="danger" @click="remove(row.node.id)">{{ t('nodes.remove') }}</el-button>
@@ -96,7 +96,7 @@ onMounted(refresh)
     </el-table-column>
   </el-table>
 
-  <el-dialog v-model="importOpen" :title="t('nodes.importTitle')" width="560px">
+  <el-dialog v-model="importOpen" :title="t('nodes.importTitle')" width="min(560px, calc(100vw - 24px))">
     <el-input
       v-model="confText"
       type="textarea"

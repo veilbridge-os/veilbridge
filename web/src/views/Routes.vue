@@ -1070,7 +1070,7 @@ async function checkRow(r: RuleStatus, target?: string) {
 .vb-rr {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   container-type: inline-size;
 }
 .vb-rr__head {
@@ -1109,7 +1109,7 @@ async function checkRow(r: RuleStatus, target?: string) {
   display: block;
   margin: 2px 0 0;
   font-family: var(--vb-font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--vb-muted);
   overflow-wrap: anywhere;
@@ -1118,7 +1118,7 @@ async function checkRow(r: RuleStatus, target?: string) {
   margin: 0 0 6px;
 }
 .vb-rr__btnico {
-  margin-right: 6px;
+  margin-right: 8px;
 }
 .vb-rr__tagico {
   margin-right: 4px;
@@ -1279,7 +1279,7 @@ async function checkRow(r: RuleStatus, target?: string) {
 }
 .vb-rr__row--th {
   display: none;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1297,7 +1297,7 @@ async function checkRow(r: RuleStatus, target?: string) {
 .vb-rr__zn {
   margin-left: 6px;
   font-family: var(--vb-font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--vb-muted);
 }
 .vb-rr__to {
@@ -1401,11 +1401,12 @@ async function checkRow(r: RuleStatus, target?: string) {
   margin-top: 18px;
 }
 
-@container (min-width: 920px) {
+@container (min-width: 940px) {
   .vb-rr__row {
-    /* Fixed widths where content varies per row: every row is its own grid. */
-    grid-template-columns: 170px minmax(120px, 1fr) minmax(130px, 1fr) minmax(200px, 2fr) 190px;
-    gap: 8px 14px;
+    /* Fixed widths where content varies per row: every row is its own grid.
+       220 is the actions with the spinner of a running check. */
+    grid-template-columns: 170px minmax(120px, 1fr) minmax(130px, 1fr) minmax(200px, 2fr) 220px;
+    gap: 8px 12px;
     padding: 10px 16px;
   }
   .vb-rr__row--th {

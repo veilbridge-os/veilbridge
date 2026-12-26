@@ -167,6 +167,11 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
 - The OpenAPI description types the `id` of an event in the `/events` stream as
   an integer or a string (the huma library that generates it now allows both;
   the stream itself is the same).
+- The panel's shared look: buttons are as tall as the fields beside them, and
+  small ones grow to finger size on a phone; a choice of several options is a
+  quiet track with the chosen one set apart, so it no longer competes with the
+  main button; tags and messages are outlined in their own colour, and no text
+  is smaller than 12 px.
 
 ### Fixed
 - **A subnet rule "through the tunnel" now sends the traffic through the
@@ -203,6 +208,14 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   length ("/24"), and a gateway no longer runs over the next column at laptop
   widths. On a phone the search in the header is an icon button. The router's
   name in the header stays on one line, with an ellipsis when it is too long.
+- The question before deleting a rule or a node had no window: it was bare
+  text over the corner of the page. The short messages on the nodes and login
+  screens had the same fault.
+- On the devices screen the buttons of a row ran past the card at laptop widths
+  with the menu open, and the column titles ran over each other. A device now
+  takes two lines where the full table does not fit beside the menu.
+- On a phone the buttons of the "Import config" window on the nodes screen were
+  off the screen.
 - On the static routes screen the edit and delete buttons ran past the card
   at laptop widths (from about 1100 to 1360 px, with the menu open). The full
   table now shows only when it fits beside the menu; with less room, gateway,

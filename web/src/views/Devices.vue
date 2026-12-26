@@ -1008,7 +1008,7 @@ const remembered = (d: Device) => !!d.name || !d.new
 .vb-dev {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 .vb-dev__head {
   display: flex;
@@ -1066,7 +1066,7 @@ const remembered = (d: Device) => !!d.name || !d.new
   font-size: 12px;
 }
 .vb-dev__btnico {
-  margin-right: 6px;
+  margin-right: 8px;
 }
 .vb-dev__tools {
   display: flex;
@@ -1090,6 +1090,7 @@ const remembered = (d: Device) => !!d.name || !d.new
   flex-direction: column;
   margin: 8px -20px 0;
   font-size: 13px;
+  container-type: inline-size;
 }
 .vb-dev__row {
   display: grid;
@@ -1100,7 +1101,7 @@ const remembered = (d: Device) => !!d.name || !d.new
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .vb-dev__row--th {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1142,7 +1143,7 @@ const remembered = (d: Device) => !!d.name || !d.new
 /* With the "Internet" column (#54): one more cell, the name keeps the most. */
 .vb-dev__row.has-inet,
 .vb-dev__list:has(.has-inet) .vb-dev__row--th {
-  grid-template-columns: minmax(200px, 1.5fr) minmax(150px, 1fr) 170px minmax(170px, 1fr) 150px;
+  grid-template-columns: minmax(200px, 1.5fr) minmax(150px, 1fr) 170px minmax(176px, 1fr) 170px;
 }
 .vb-dev__cell--inet {
   display: flex;
@@ -1194,6 +1195,9 @@ const remembered = (d: Device) => !!d.name || !d.new
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+.vb-dev__acts .vb-dev__err {
+  flex-basis: 100%;
+}
 .vb-dev__edit {
   grid-column: 1 / -1;
   display: flex;
@@ -1242,13 +1246,34 @@ const remembered = (d: Device) => !!d.name || !d.new
 .vb-dev__alert {
   margin-bottom: 12px;
 }
-@media (width <= 1100px) {
-  .vb-dev__row {
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 150px 170px;
+/* The room is the list's, not the window's: the menu beside it takes its
+   share. Below the full row at its narrowest a device takes two lines: who
+   and how on the first, the address and the internet under them. */
+@container (width < 962px) {
+  .vb-dev__list .vb-dev__row.vb-dev__row--th {
+    display: none;
   }
-  .vb-dev__row.has-inet,
-  .vb-dev__list:has(.has-inet) .vb-dev__row--th {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 140px minmax(0, 1fr) 120px;
+  /* A fixed last column: every row is its own grid, and the actions differ.
+     Through the list: the build folds the "Internet" rule above into one
+     :is(), which takes the weight of its heavier selector. */
+  .vb-dev__row,
+  .vb-dev__list .vb-dev__row.has-inet {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 170px;
+  }
+  .vb-dev__cell--dev {
+    grid-area: 1 / 1;
+  }
+  .vb-dev__cell--link {
+    grid-area: 1 / 2;
+  }
+  .vb-dev__cell--addr {
+    grid-area: 2 / 1;
+  }
+  .vb-dev__cell--inet {
+    grid-area: 2 / 2;
+  }
+  .vb-dev__acts {
+    grid-area: 1 / 3 / span 2;
   }
 }
 /* A phone: every device a card, the action kept (artboard Dev-360). */
@@ -1256,9 +1281,6 @@ const remembered = (d: Device) => !!d.name || !d.new
   .vb-dev__list {
     gap: 10px;
     margin: 8px 0 0;
-  }
-  .vb-dev__list .vb-dev__row.vb-dev__row--th {
-    display: none;
   }
   .vb-dev__row {
     display: flex;

@@ -580,8 +580,7 @@ const draftRows = computed<ConfigChange[]>(() => staged.value.slice())
 .vb-wan {
   display: flex;
   flex-direction: column;
-  /* 14, как между карточками в принятых артбордах. */
-  gap: 14px;
+  gap: 16px;
 }
 .vb-wan__head {
   display: flex;
@@ -617,7 +616,7 @@ const draftRows = computed<ConfigChange[]>(() => staged.value.slice())
   color: var(--el-text-color-secondary);
 }
 .vb-wan__btnico {
-  margin-right: 6px;
+  margin-right: 8px;
 }
 /* `.vb-facts` no longer lives here: it is a shared block of the mockups
    (`.facts` in vb.css) and belongs to the token layer, styles/tokens.css. */

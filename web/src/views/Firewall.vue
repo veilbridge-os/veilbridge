@@ -993,7 +993,7 @@ const discard = () => run('discard', () => api.discardStaged())
 .vb-fw {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   container: vb-fw / inline-size;
 }
 .vb-fw__head {
@@ -1084,11 +1084,11 @@ const discard = () => run('discard', () => api.discardStaged())
   color: var(--el-color-primary);
 }
 .vb-fw__btnico {
-  margin-right: 6px;
+  margin-right: 8px;
 }
 .vb-fw__zn {
   font-family: var(--vb-font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--vb-muted);
 }
 .vb-fw__nowrap {
@@ -1130,7 +1130,7 @@ const discard = () => run('discard', () => api.discardStaged())
 }
 .vb-fw__row--th {
   padding-top: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1253,9 +1253,9 @@ const discard = () => run('discard', () => api.discardStaged())
 
 /* Less room than the full rule row needs: the rules lose their separate name
    column. The room is the list's, not the window's: the menu beside it takes
-   its share. 916px is the full row at its narrowest (measured: the action
+   its share. 924px is the full row at its narrowest (measured: the action
    tag wraps in its 110px, the four buttons keep theirs). */
-@container (width < 916px) {
+@container (width < 924px) {
   .vb-fw__list--rules .vb-fw__row {
     grid-template-columns: 20px 32px 48px minmax(0, 1fr) minmax(0, 1.2fr) auto;
   }
@@ -1368,7 +1368,6 @@ const discard = () => run('discard', () => api.discardStaged())
   }
   .vb-fw__actlabel {
     display: inline;
-    margin-left: 4px;
   }
   .vb-fw__label {
     display: inline;

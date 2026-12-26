@@ -220,7 +220,7 @@ const activePath = computed(() => route.path)
               <VbIcon :name="NAV_ICON[item.key] ?? 'dash'" />
               {{ t(`shell.${item.key}`) }}
             </span>
-            <el-tag v-if="!item.ready" size="small" type="info" round>{{ t('shell.soon') }}</el-tag>
+            <el-tag v-if="!item.ready" size="small" type="info">{{ t('shell.soon') }}</el-tag>
           </button>
         </template>
       </nav>
@@ -348,7 +348,7 @@ const activePath = computed(() => route.path)
               <VbIcon :name="NAV_ICON[item.key] ?? 'dash'" />
               {{ t(`shell.${item.key}`) }}
             </span>
-            <el-tag v-if="!item.ready" size="small" type="info" round>{{ t('shell.soon') }}</el-tag>
+            <el-tag v-if="!item.ready" size="small" type="info">{{ t('shell.soon') }}</el-tag>
           </button>
         </template>
       </nav>
@@ -378,7 +378,7 @@ const activePath = computed(() => route.path)
             {{ t(`shell.${item.key}`) }}
             <small v-if="via">{{ t('shell.foundBy', { word: via }) }}</small>
             <small v-else-if="item.group">{{ t(`shell.${item.group}`) }}</small>
-            <el-tag v-if="!item.ready" size="small" type="info" round>{{ t('shell.soon') }}</el-tag>
+            <el-tag v-if="!item.ready" size="small" type="info">{{ t('shell.soon') }}</el-tag>
           </button>
         </li>
         <li v-if="!searchResults.length" class="vb-search__empty">
@@ -420,7 +420,7 @@ const activePath = computed(() => route.path)
 }
 .vb-side__group {
   padding: 14px 10px 6px;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--el-text-color-secondary);
@@ -530,7 +530,7 @@ const activePath = computed(() => route.path)
   padding: 1px 6px;
   border: 1px solid var(--el-border-color);
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .vb-head__fresh {
   display: flex;

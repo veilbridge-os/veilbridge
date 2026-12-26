@@ -750,7 +750,7 @@ async function discard() {
 .vb-lan {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 .vb-lan__head {
   display: flex;
@@ -806,7 +806,7 @@ async function discard() {
   color: var(--el-color-warning);
 }
 .vb-lan__btnico {
-  margin-right: 6px;
+  margin-right: 8px;
 }
 .vb-lan__btnafter {
   margin-left: 6px;

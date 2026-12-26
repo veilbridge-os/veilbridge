@@ -552,7 +552,7 @@ const discard = () => run('discard', () => api.discardStaged())
 .vb-rt {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 .vb-rt__head {
   display: flex;
@@ -577,7 +577,7 @@ const discard = () => run('discard', () => api.discardStaged())
   flex-wrap: wrap;
 }
 .vb-rt__btnico {
-  margin-right: 6px;
+  margin-right: 8px;
 }
 .vb-rt__hint {
   margin: 6px 0 0;
@@ -593,7 +593,7 @@ const discard = () => run('discard', () => api.discardStaged())
 }
 .vb-rt__zn {
   font-family: var(--vb-font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--vb-muted);
 }
 .vb-rt__nowrap {
@@ -659,7 +659,7 @@ const discard = () => run('discard', () => api.discardStaged())
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .vb-rt__row--th {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -787,7 +787,6 @@ const discard = () => run('discard', () => api.discardStaged())
   }
   .vb-rt__actlabel {
     display: inline;
-    margin-left: 4px;
   }
   .vb-rt__grid {
     grid-template-columns: minmax(0, 1fr);

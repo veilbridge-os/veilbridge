@@ -36,6 +36,11 @@
   --vb-accent: #17605c;
   --vb-accent-ink: #114d4a;
   --vb-accent-soft: #e1eeed;
+  --vb-accent-line: #9ac5c1;
+  --vb-ok-line: #a5cbb3;
+  --vb-warn-line: #dcbc80;
+  --vb-danger-line: #dfa59d;
+  --vb-shadow-card: 0 1px 2px rgb(20 20 18 / 5%);
 
   /* --- type --- */
   --vb-font: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
@@ -61,6 +66,9 @@
   --el-color-warning: #8a5600;
   --el-color-warning-light-9: #f7eeda;
   --el-color-danger: #a3271f;
+  --el-color-danger-light-3: #b5413a;
+  --el-color-danger-light-5: #d1938f;
+  --el-color-danger-dark-2: #821f19;
   --el-color-danger-light-9: #f8e6e4;
   --el-color-error: #a3271f;
   --el-color-error-light-9: #f8e6e4;
@@ -87,9 +95,10 @@
   --el-border-color-lighter: var(--vb-border);
   --el-border-color-extra-light: var(--vb-surface-3);
   --el-border-color-dark: var(--vb-border-strong);
+  --el-border-color-hover: var(--vb-muted);
   --el-border-radius-base: 8px;
   /* Мерки сняты с принятых артбордов (Lan-Main, Wan-Main), а не выбраны на
-     глаз: карточка 12, элементы управления 8, тег 6. */
+     глаз: карточка 12, элементы управления 8, тег 8. */
   --el-card-border-radius: 12px;
   --el-card-padding: 16px;
   /* Рост элементов управления: в макете кнопка и поле 44px, у Element Plus по
@@ -116,6 +125,11 @@ html.dark:root {
   --vb-accent: #4fb3ac;
   --vb-accent-ink: #6fc8c1;
   --vb-accent-soft: #14312f;
+  --vb-accent-line: #2c5e5a;
+  --vb-ok-line: #2e5c3e;
+  --vb-warn-line: #66501b;
+  --vb-danger-line: #6b332c;
+  --vb-shadow-card: 0 1px 2px rgb(0 0 0 / 40%);
 
   --el-color-primary: var(--vb-accent);
   --el-color-primary-light-3: #3f918c;
@@ -130,6 +144,9 @@ html.dark:root {
   --el-color-warning: #e0a93d;
   --el-color-warning-light-9: #32260e;
   --el-color-danger: #ee8d83;
+  --el-color-danger-light-3: #d67a71;
+  --el-color-danger-light-5: #8a4a44;
+  --el-color-danger-dark-2: #f3a79f;
   --el-color-danger-light-9: #351815;
   --el-color-error: #ee8d83;
   --el-color-error-light-9: #351815;
@@ -205,23 +222,16 @@ samp {
  * solve it the same way: a near-black ink on the light accent. Same for the
  * danger colour, which is a light coral in the dark theme.
  */
-html.dark .el-button--primary {
+html.dark .el-button--primary:not(.is-link, .is-text, .is-plain) {
   --el-button-text-color: #0e1f1e;
   --el-button-hover-text-color: #0e1f1e;
   --el-button-active-text-color: #0e1f1e;
   --el-button-disabled-text-color: #0e1f1e;
 }
-html.dark .el-button--danger {
+html.dark .el-button--danger:not(.is-link, .is-text, .is-plain) {
   --el-button-text-color: #2a100c;
   --el-button-hover-text-color: #2a100c;
   --el-button-active-text-color: #2a100c;
-}
-/* The selected segment of a radio group is an accent surface too. Its label
-   colour comes from a variable Element Plus sets ON THE COMPONENT, so a root
-   value does not reach it — measured on the device, where the root override
-   was ignored and the label stayed white at 2.51:1. */
-html.dark .el-radio-button {
-  --el-radio-button-checked-text-color: #0e1f1e;
 }
 html.dark .el-tag--dark {
   --el-tag-text-color: #0e1f1e;
@@ -244,8 +254,8 @@ html.dark .el-tag--dark {
 
 /* Размеры и отступы принятых макетов (M2.8).
  *
- * Перенос замеров с артбордов: карточка радиусом 12 и отступами 14/16,
- * заголовок экрана 600, шапка таблицы 11px прописными с разрядкой.
+ * Перенос замеров с артбордов: карточка радиусом 12 и отступами 12/16,
+ * заголовок экрана 600, шапка таблицы 12px прописными с разрядкой.
  *
  * Селекторы удвоены по той же причине, по которой переменные объявлены через
  * `:root:root`: стили Element Plus подключаются покомпонентно и попадают в
@@ -256,8 +266,22 @@ html.dark .el-tag--dark {
   --el-card-border-radius: 12px;
   --el-card-padding: 16px;
 }
+.el-card.el-card {
+  box-shadow: var(--vb-shadow-card);
+}
+/* The library lifts a dark card to the overlay tone; ours sits on the page. */
+html.dark .el-card.el-card {
+  --el-card-bg-color: var(--vb-surface);
+}
+/* The title and the content are one surface: no rule between them. */
 .el-card.el-card .el-card__header {
-  padding: 14px 16px;
+  padding: 12px 16px 0;
+  border-bottom: 0;
+}
+.el-card.el-card .el-card__header strong {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
 }
 .el-card.el-card .el-card__body {
   padding: 16px;
@@ -266,18 +290,224 @@ html.dark .el-tag--dark {
 h1 {
   font-weight: 600;
 }
-/* Тег: в макете это не «пилюля», а скругление 6 с более плотным начертанием.
-   Пилюля остаётся там, где она задана свойством round (пометка «скоро»). */
-.el-tag.el-tag:not(.is-round) {
-  --el-tag-border-radius: 6px;
+/* A tag is a tinted surface with an outline of its own tone. One height for
+   every size: Element Plus draws small, default and large differently. */
+.el-tag.el-tag {
+  --el-tag-border-radius: 8px;
 
   height: 24px;
-  padding: 0 9px;
+  padding: 0 8px;
   font-weight: 500;
+}
+.el-tag.el-tag.el-tag--primary:not(.el-tag--dark) {
+  --el-tag-text-color: var(--vb-accent-ink);
+  --el-tag-border-color: var(--vb-accent-line);
+}
+.el-tag.el-tag.el-tag--success:not(.el-tag--dark) {
+  --el-tag-border-color: var(--vb-ok-line);
+}
+.el-tag.el-tag.el-tag--warning:not(.el-tag--dark) {
+  --el-tag-border-color: var(--vb-warn-line);
+}
+.el-tag.el-tag.el-tag--danger:not(.el-tag--dark) {
+  --el-tag-border-color: var(--vb-danger-line);
+}
+.el-tag.el-tag.el-tag--info:not(.el-tag--dark) {
+  --el-tag-bg-color: var(--vb-surface-3);
+  --el-tag-border-color: var(--vb-border);
+}
+
+/* Buttons: 44 and 36. Element Plus reads --el-component-size for fields only;
+   a button carries its own `height: 32px`, so the variable above never
+   reached it (measured: every button was 32, the small ones 24). */
+.el-button.el-button:not(.is-link) {
+  height: 44px;
+  padding: 0 15px;
+}
+.el-button.el-button--small.el-button--small:not(.is-link) {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.el-button.el-button--small.el-button--small.is-text {
+  min-width: 36px;
+  padding: 0 8px;
+}
+.el-button.el-button:not(.el-button--primary, .el-button--danger, .is-text, .is-link, .is-disabled) {
+  --el-button-border-color: var(--vb-border-strong);
+}
+.el-button.el-button [class*="el-icon"] + span {
+  margin-left: 8px;
+}
+
+/* One of several: a quiet track with the choice raised on it. Element Plus
+   draws glued buttons with the choice filled by the accent, which competes
+   with the one primary action of the form. */
+.el-radio-group:has(> .el-radio-button) {
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--vb-surface-3);
+}
+.el-form-item__content > .el-radio-group:has(> .el-radio-button) {
+  width: 100%;
+}
+.el-radio-group .el-radio-button.el-radio-button .el-radio-button__inner {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  outline: none;
+  background: transparent;
+  color: var(--vb-muted);
+  font-size: 14px;
+}
+.el-radio-group .el-radio-button.el-radio-button .el-radio-button__inner:hover {
+  color: var(--vb-text);
+}
+.el-radio-group
+  .el-radio-button.el-radio-button.is-active
+  .el-radio-button__original-radio
+  + .el-radio-button__inner.el-radio-button__inner {
+  background: var(--vb-surface);
+  /* The library drops the shadow of the first option with !important. */
+  box-shadow: 0 1px 2px rgb(0 0 0 / 25%) !important;
+  color: var(--vb-text);
+}
+/* `outline: none` above took Element Plus's focus ring with it. The library
+   also adds a left border on focus, which would shift the label. */
+.el-radio-group
+  .el-radio-button.el-radio-button
+  .el-radio-button__original-radio:focus-visible
+  + .el-radio-button__inner.el-radio-button__inner {
+  border-left: 0;
+  outline: 2px solid var(--vb-accent);
+  outline-offset: 1px;
+}
+.el-radio-group
+  .el-radio-button.el-radio-button
+  .el-radio-button__original-radio:disabled
+  + .el-radio-button__inner.el-radio-button__inner {
+  color: var(--el-disabled-text-color);
+}
+
+/* A message beside the thing it is about: caption size, outlined in its tone. */
+.el-alert.el-alert {
+  --el-alert-title-font-size: 12px;
+  --el-alert-title-with-description-font-size: 12px;
+  --el-alert-description-font-size: 12px;
+  --el-alert-icon-size: 14px;
+  --el-alert-icon-large-size: 14px;
+
+  align-items: flex-start;
+  padding: 9px 11px;
+  border: 1px solid var(--vb-border);
+}
+.el-alert.el-alert--success {
+  border-color: var(--vb-ok-line);
+}
+.el-alert.el-alert--warning {
+  border-color: var(--vb-warn-line);
+}
+.el-alert.el-alert--error {
+  border-color: var(--vb-danger-line);
+}
+.el-alert.el-alert--info {
+  --el-alert-bg-color: var(--vb-surface-2);
+}
+.el-alert.el-alert .el-alert__content {
+  gap: 0;
+}
+.el-alert.el-alert .el-alert__title,
+.el-alert.el-alert .el-alert__description {
+  line-height: 18px;
+}
+.el-alert.el-alert .el-alert__title.with-description {
+  font-weight: 600;
+}
+.el-alert.el-alert .el-alert__icon.el-alert__icon {
+  margin: 2px 8px 0 0;
+}
+.el-alert.el-alert .el-alert__close-btn {
+  top: 10px;
+  right: 12px;
+}
+.el-alert.el-alert:has(.el-alert__close-btn) .el-alert__content {
+  padding-right: 24px;
+}
+/* The short message at the top of the window speaks in the same voice. */
+.el-message.el-message--success {
+  --el-message-border-color: var(--vb-ok-line);
+}
+.el-message.el-message--warning {
+  --el-message-border-color: var(--vb-warn-line);
+}
+.el-message.el-message--error {
+  --el-message-border-color: var(--vb-danger-line);
+}
+
+/* Fields: the outline is the strong one, a card's is the quiet one. */
+.el-input.el-input,
+.el-textarea.el-textarea {
+  --el-input-border-color: var(--vb-border-strong);
+}
+.el-select__wrapper.el-select__wrapper {
+  min-height: 44px;
+}
+/* The library sizes the two steppers for a 32px field: half of ours each. */
+.el-input-number.is-controls-right .el-input-number__increase.el-input-number__increase,
+.el-input-number.is-controls-right .el-input-number__decrease.el-input-number__decrease {
+  --el-input-number-controls-height: 21px;
+}
+.el-select__wrapper.el-select__wrapper:not(.is-focused, .is-hovering, .is-disabled) {
+  box-shadow: 0 0 0 1px var(--vb-border-strong) inset;
+}
+.el-form-item.el-form-item {
+  --el-form-item-margin-bottom: 16px;
+}
+.el-form-item--label-top.el-form-item--label-top .el-form-item__label {
+  margin-bottom: 4px;
+  color: var(--vb-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.el-switch.el-switch {
+  --el-switch-off-color: var(--vb-border-strong);
+}
+
+.el-dialog.el-dialog {
+  --el-dialog-title-font-size: 17px;
+
+  border-radius: 12px;
+}
+.el-message-box.el-message-box {
+  --el-messagebox-border-radius: 12px;
+  --el-messagebox-font-size: 17px;
+  --el-messagebox-padding-primary: 16px;
+}
+.el-dialog.el-dialog .el-dialog__title,
+.el-message-box.el-message-box .el-message-box__title {
+  font-weight: 600;
+}
+
+/* A finger needs 44; below this width the panel is driven by one. */
+@media (width <= 900px) {
+  .el-button.el-button--small.el-button--small:not(.is-link) {
+    height: 44px;
+  }
+}
+
+/* `small` is 11.67px inside 14px text; nothing on screen is under 12. */
+small {
+  font-size: 12px;
 }
 /* Шапка таблицы говорит тем же голосом, что подписи фактов. */
 .el-table th.el-table__cell .cell {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.06em;
@@ -295,12 +525,12 @@ h1 {
 /* Сетка фактов — общий блок макетов (`.facts` в vb.css), а не приём одного
    экрана: её используют «Интернет» и «Локальная сеть», и вторая копия в
    scoped-стилях разошлась бы с первой незаметно. Замер артбордов: колонки
-   auto-fit от 146, промежутки 14/22, подпись 11/600 прописными, значение 16.
+   auto-fit от 146, промежутки 12/20, подпись 12/600 прописными, значение 16.
    Значение было 14 в коде экрана 04 — это расхождение с макетом, снято здесь. */
 .vb-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
-  gap: 14px 22px;
+  gap: 12px 20px;
   margin: 0;
 }
 .vb-facts__i {
@@ -310,7 +540,7 @@ h1 {
   min-width: 0;
 }
 .vb-facts dt {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;

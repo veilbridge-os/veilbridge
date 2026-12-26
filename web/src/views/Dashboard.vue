@@ -209,7 +209,7 @@ async function checkPath() {
       <el-card class="vb-tile vb-tile--wide" shadow="never">
         <div class="vb-tile__head">
           <span class="vb-tile__title">{{ t('tiles.egress') }}</span>
-          <el-tag v-if="activeNode" size="small" round>{{ activeNode.node.name }}</el-tag>
+          <el-tag v-if="activeNode" size="small">{{ activeNode.node.name }}</el-tag>
         </div>
 
         <template v-if="tunnelState === 'none'">
@@ -350,7 +350,7 @@ async function checkPath() {
       <el-card class="vb-tile" shadow="never">
         <div class="vb-tile__head">
           <span class="vb-tile__title">{{ t('tiles.memory') }}</span>
-          <el-tag v-if="memTag" size="small" type="success" round>{{ t(memTag) }}</el-tag>
+          <el-tag v-if="memTag" size="small" type="success">{{ t(memTag) }}</el-tag>
         </div>
         <div class="vb-tile__value">
           {{ fmtBytes(system?.memUsed) }} / {{ fmtBytes(system?.memTotal) }}
@@ -363,7 +363,7 @@ async function checkPath() {
       <el-card v-if="system?.storageTotal" class="vb-tile" shadow="never">
         <div class="vb-tile__head">
           <span class="vb-tile__title">{{ t('tiles.storage') }}</span>
-          <el-tag :type="storageTight ? 'danger' : 'success'" size="small" round>
+          <el-tag :type="storageTight ? 'danger' : 'success'" size="small">
             {{
               storageTight
                 ? t('tiles.storageAlmostFull')
@@ -385,7 +385,7 @@ async function checkPath() {
       <el-card v-if="nodes.length" class="vb-tile vb-tile--wide" shadow="never">
         <div class="vb-tile__head">
           <span class="vb-tile__title">{{ t('tiles.nodesTitle') }}</span>
-          <el-tag size="small" round>{{ t('tiles.nodesCount', { n: nodes.length }) }}</el-tag>
+          <el-tag size="small">{{ t('tiles.nodesCount', { n: nodes.length }) }}</el-tag>
         </div>
         <!-- A list, not a table: at 360 a table can only scroll sideways,
              and the actions scroll out of reach with it. These rows wrap. -->
@@ -394,7 +394,7 @@ async function checkPath() {
             <span class="vb-nodes__name">{{ row.node.name }}</span>
             <code class="vb-nodes__endpoint">{{ row.node.endpoint }}</code>
             <span class="vb-nodes__hs">{{ fmtAgo(row.status?.handshakeAgeSec) }}</span>
-            <el-tag :type="row.status?.active ? 'success' : 'info'" size="small" round>
+            <el-tag :type="row.status?.active ? 'success' : 'info'" size="small">
               {{ row.status?.active ? t('tiles.active') : t('tiles.standby') }}
             </el-tag>
           </li>
@@ -468,7 +468,7 @@ async function checkPath() {
 .vb-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 .vb-tile--wide {
   grid-column: span 2;
