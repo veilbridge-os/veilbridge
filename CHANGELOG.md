@@ -56,6 +56,17 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   ones the access points and the bridge hear — and say "nobody" instead of
   "0 devices".
 
+## [0.2.1] — 2026-12-26
+
+One fix on the `v0.2` line, built from the `release/v0.2` branch. The daemon
+is the same code as `v0.2.0`; only the nodes screen changed.
+
+### Fixed
+- **"Cancel" in the question before deleting a node deleted the node.** So did
+  closing the question and pressing Esc. The node went with its keys, and the
+  tunnel went down if that node was the active one. Every earlier version has
+  this fault. Now only the confirming button deletes.
+
 ## [0.2.0] — 2026-12-14
 
 The first stable release of the `v0.2` line, built from the `release/v0.2`
@@ -397,6 +408,7 @@ First public release.
 - `-demo` mode, `-version`, static binaries for amd64 and arm64 with the UI embedded.
 
 [Unreleased]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-beta1...HEAD
+[0.2.1]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-beta3...v0.2.0
 [0.2.0-beta3]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-beta2...v0.2.0-beta3
 [0.2.0-beta2]: https://github.com/veilbridge-os/veilbridge/compare/v0.2.0-beta1...v0.2.0-beta2

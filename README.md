@@ -16,7 +16,7 @@ and proof of where your traffic actually leaves.
 
 ## Status
 
-🧪 **Stable: [`v0.2.0`](https://github.com/veilbridge-os/veilbridge/releases/latest).**
+🧪 **Stable: [`v0.2.1`](https://github.com/veilbridge-os/veilbridge/releases/latest).**
 Everything below is verified on real hardware — an x86 OpenWrt VM and a Cudy
 WR3000S router — not on a developer's laptop. What changed in each version:
 [`CHANGELOG.md`](./CHANGELOG.md).
@@ -167,7 +167,7 @@ It installs the latest **stable** release. To install a specific version, a
 pre-release, or to go back to an older version on purpose:
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/veilbridge-os/veilbridge/main/scripts/install.sh | VB_VERSION=v0.2.0 sh
+wget -qO- https://raw.githubusercontent.com/veilbridge-os/veilbridge/main/scripts/install.sh | VB_VERSION=v0.2.1 sh
 wget -qO- https://raw.githubusercontent.com/veilbridge-os/veilbridge/main/scripts/install.sh | VB_VERSION=v0.1.2 VB_ALLOW_DOWNGRADE=1 sh
 ```
 
