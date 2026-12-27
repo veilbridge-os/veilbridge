@@ -164,7 +164,10 @@ export const api = {
   importConfig: (content: string) =>
     request<Node[]>('POST', '/nodes/import', { kind: 'awg-config', content }),
   removeNode: (id: string) => request<void>('DELETE', `/nodes/${id}`),
+  cancelActivation: (id: string, attempt: string) =>
+    request<void>('POST', `/nodes/${id}/attempts/${attempt}/cancel`),
   activateNode: (id: string) => request<SystemInfo>('POST', `/nodes/${id}/activate`),
+  deactivateNode: (id: string) => request<void>('POST', `/nodes/${id}/deactivate`),
 
   listRoutes: () => request<RouteRule[]>('GET', '/routes'),
   addRoute: (r: Omit<RouteRule, 'id'>) => request<RouteRule>('POST', '/routes', r),

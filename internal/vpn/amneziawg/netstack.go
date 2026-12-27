@@ -1,16 +1,18 @@
 package amneziawg
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/amnezia-vpn/amneziawg-go/conn"
-	"github.com/amnezia-vpn/amneziawg-go/device"
+	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
+	"github.com/amnezia-vpn/amneziawg-go/v3/device"
 
 	netstack "github.com/veilbridge-os/veilbridge/internal/awgnetstack"
 	"github.com/veilbridge-os/veilbridge/internal/vpn"
@@ -25,18 +27,20 @@ import (
 // The product path is the kernelEngine (transparent nftables forwarding for the
 // whole LAN); the adapter picks. Both satisfy vpn.Engine.
 type netstackEngine struct {
-	mu   sync.Mutex
-	dev  *device.Device
-	tnet *netstack.Net
-	mtu  int
+	mu      sync.Mutex
+	traffic *trafficTun
+	dev     *device.Device
+	tnet    *netstack.Net
 }
 
 // NewNetstackEngine returns an Engine that tunnels in userspace.
 func NewNetstackEngine() vpn.Engine {
-	return &netstackEngine{mtu: 1420}
+	return &netstackEngine{}
 }
 
-func (e *netstackEngine) Up(cfg vpn.NodeConfig) error {
+func (e *netstackEngine) Up(cfg vpn.NodeConfig) error { return e.UpContext(context.Background(), cfg) }
+
+func (e *netstackEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.dev != nil {
@@ -45,33 +49,36 @@ func (e *netstackEngine) Up(cfg vpn.NodeConfig) error {
 
 	localAddr, err := parseAddrOnly(cfg.Address)
 	if err != nil {
-		return fmt.Errorf("amneziawg: address: %w", err)
+		return fmt.Errorf("amneziawg: invalid tunnel address")
 	}
-	dns, err := parseAddrs(cfg.DNS)
-	if err != nil {
-		return fmt.Errorf("amneziawg: dns: %w", err)
-	}
+	dns := parseAddrs(cfg.DNS)
 
-	tunDev, tnet, err := netstack.CreateNetTUN([]netip.Addr{localAddr}, dns, e.mtu)
+	tunDev, tnet, err := netstack.CreateNetTUN([]netip.Addr{localAddr}, dns, tunnelMTU(cfg))
 	if err != nil {
 		return fmt.Errorf("amneziawg: create netstack tun: %w", err)
 	}
 
-	dev := device.NewDevice(tunDev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "veilbridge: "))
-	uapi, err := uapiConfig(cfg)
+	traffic := &trafficTun{Device: tunDev}
+	dev := device.NewDevice(traffic, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, "veilbridge: "))
+	uapi, err := uapiContext(ctx, cfg)
 	if err != nil {
 		dev.Close()
 		return fmt.Errorf("amneziawg: build uapi: %w", err)
 	}
 	if err := dev.IpcSet(uapi); err != nil {
 		dev.Close()
-		return fmt.Errorf("amneziawg: ipc set: %w", err)
+		return fmt.Errorf("amneziawg: device rejected profile parameters")
 	}
 	if err := dev.Up(); err != nil {
 		dev.Close()
 		return fmt.Errorf("amneziawg: device up: %w", err)
 	}
 
+	if err := traffic.start(ctx, dev, tnet, cfg); err != nil {
+		dev.Close()
+		return err
+	}
+	e.traffic = traffic
 	e.dev = dev
 	e.tnet = tnet
 	return nil
@@ -85,6 +92,7 @@ func (e *netstackEngine) Down() error {
 	}
 	e.dev.Close()
 	e.dev = nil
+	e.traffic = nil
 	e.tnet = nil
 	return nil
 }
@@ -99,7 +107,7 @@ func (e *netstackEngine) Stats() (vpn.Stats, error) {
 	if err != nil {
 		return vpn.Stats{HandshakeAgeSec: -1}, fmt.Errorf("amneziawg: ipc get: %w", err)
 	}
-	return parseStats(raw), nil
+	return e.traffic.stats(raw), nil
 }
 
 func (e *netstackEngine) Dialer() (vpn.Dialer, error) {
@@ -114,7 +122,8 @@ func (e *netstackEngine) Dialer() (vpn.Dialer, error) {
 // uapiConfig renders the WireGuard/AmneziaWG UAPI config string from cfg. Keys
 // arrive base64 (from the .conf) and must be hex for UAPI. Obfuscation params
 // (jc, jmin, …, h1-h4) are interface-level and passed through verbatim.
-func uapiConfig(cfg vpn.NodeConfig) (string, error) {
+func uapiConfig(cfg vpn.NodeConfig) (string, error) { return uapiContext(context.Background(), cfg) }
+func uapiContext(ctx context.Context, cfg vpn.NodeConfig) (string, error) {
 	var b strings.Builder
 
 	priv, err := b64ToHex(cfg.PrivateKey)
@@ -124,8 +133,25 @@ func uapiConfig(cfg vpn.NodeConfig) (string, error) {
 	fmt.Fprintf(&b, "private_key=%s\n", priv)
 
 	// Amnezia obfuscation (interface scope). Stable key order for determinism.
-	for _, k := range []string{"jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4"} {
-		if v, ok := cfg.Obfuscation[k]; ok && v != "" {
+	for k := range cfg.Obfuscation {
+		if !slices.Contains(deviceKeys, k) {
+			return "", fmt.Errorf("unsupported stored option")
+		}
+	}
+	for _, k := range deviceKeys {
+		if v, ok := cfg.Obfuscation[k]; ok {
+			if strings.ContainsAny(v, "\r\n") {
+				return "", fmt.Errorf("invalid %s", k)
+			}
+			if k == "header_protection_key" {
+				v, err = b64ToHex(v)
+				if err != nil {
+					return "", fmt.Errorf("invalid HeaderProtectionKey")
+				}
+			}
+			if v == "" && (strings.HasPrefix(k, "i") || k == "s3" || k == "s4") {
+				continue
+			}
 			fmt.Fprintf(&b, "%s=%s\n", k, v)
 		}
 	}
@@ -144,13 +170,19 @@ func uapiConfig(cfg vpn.NodeConfig) (string, error) {
 		fmt.Fprintf(&b, "preshared_key=%s\n", psk)
 	}
 
-	ep, err := resolveEndpoint(cfg.Endpoint)
+	ep, err := resolveEndpoint(ctx, cfg.Endpoint)
 	if err != nil {
 		return "", err
 	}
 	fmt.Fprintf(&b, "endpoint=%s\n", ep)
 
-	if cfg.PersistentKeepalive > 0 {
+	if cfg.PersistentKeepaliveRange != "" {
+		var interval device.UintRange
+		if interval.FromString(cfg.PersistentKeepaliveRange) != nil {
+			return "", fmt.Errorf("invalid stored keepalive range")
+		}
+		fmt.Fprintf(&b, "persistent_keepalive_interval=%s\n", cfg.PersistentKeepaliveRange)
+	} else if cfg.PersistentKeepalive > 0 {
 		fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", cfg.PersistentKeepalive)
 	}
 
@@ -159,6 +191,9 @@ func uapiConfig(cfg vpn.NodeConfig) (string, error) {
 		allowed = []string{"0.0.0.0/0", "::/0"}
 	}
 	for _, a := range allowed {
+		if _, err := netip.ParsePrefix(a); err != nil {
+			return "", fmt.Errorf("invalid AllowedIPs network")
+		}
 		fmt.Fprintf(&b, "allowed_ip=%s\n", a)
 	}
 
@@ -211,17 +246,25 @@ func parseAddrOnly(cidrOrAddr string) (netip.Addr, error) {
 	return netip.ParseAddr(strings.TrimSpace(s))
 }
 
-func parseAddrs(list []string) ([]netip.Addr, error) {
+func parseAddrs(list []string) []netip.Addr {
 	out := make([]netip.Addr, 0, len(list))
 	for _, s := range list {
 		a, err := netip.ParseAddr(strings.TrimSpace(s))
-		if err != nil {
-			return nil, err
+		if err == nil {
+			out = append(out, a)
 		}
-		out = append(out, a)
 	}
-	return out, nil
+	return out
 }
 
 // Compile-time check.
 var _ vpn.Engine = (*netstackEngine)(nil)
+
+func tunnelMTU(cfg vpn.NodeConfig) int {
+	if cfg.MTU != 0 {
+		return cfg.MTU
+	}
+	return 1420
+}
+
+func (*netstackEngine) Candidate() vpn.Engine { return NewNetstackEngine() }

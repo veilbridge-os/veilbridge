@@ -145,6 +145,11 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   field, like the addresses it keeps to itself: traffic to it is not routed.
 
 ### Changed
+- **AmneziaWG tunnels** now support newer profiles through 3.1. You can
+  keep profiles that share a server key, cancel a connection attempt,
+  disconnect without deleting a profile, and return to the previous profile
+  after a switch. The panel distinguishes a server response from confirmed
+  data transfer. The router restores the selected profile after a restart.
 - The local network screen no longer lists the devices: it shows how many are
   online and reserved, with a way to the devices screen — two lists of the same
   devices would drift apart.

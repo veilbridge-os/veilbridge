@@ -138,6 +138,20 @@ func TestNodesFlow(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Errorf("activate status = %d", resp.StatusCode)
 	}
+
+	for range 2 {
+		resp = do(t, http.MethodPost, base+"/nodes/"+id+"/deactivate", tok, nil)
+		resp.Body.Close()
+		if resp.StatusCode != 204 {
+			t.Fatalf("disconnect status %d", resp.StatusCode)
+		}
+	}
+	resp = do(t, http.MethodGet, base+"/nodes", tok, nil)
+	defer resp.Body.Close()
+	var rows []struct{ Status struct{ Active bool } }
+	if json.NewDecoder(resp.Body).Decode(&rows) != nil || len(rows) != 1 || rows[0].Status.Active {
+		t.Fatal("disconnected profile not retained")
+	}
 }
 
 func TestRoutesFlow(t *testing.T) {
@@ -547,5 +561,20 @@ func TestRoutesStatusAndProbe(t *testing.T) {
 	resp4.Body.Close()
 	if resp4.StatusCode != 401 {
 		t.Errorf("status without a login: %d", resp4.StatusCode)
+	}
+}
+
+func TestCancelAttemptRequiresSessionAndExactID(t *testing.T) {
+	_, base := setup(t)
+	url := base + "/nodes/missing/attempts/expired/cancel"
+	resp := do(t, http.MethodPost, url, "", nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatal("cancellation accepted without a session")
+	}
+	resp = do(t, http.MethodPost, url, login(t, base), nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatal("stale cancellation accepted")
 	}
 }

@@ -381,7 +381,7 @@ func TestRulesConnection(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			eng := &fakeEngine{handshake: c.handshake}
+			eng := &fakeEngine{}
 			m, store := newTestVPN(t, eng)
 			id := activateSample(t, m)
 			if c.activate {
@@ -389,6 +389,8 @@ func TestRulesConnection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// Simulate a later loss of handshake state after a verified start.
+			eng.handshake = c.handshake
 			if c.chosen {
 				_ = store.Update(func(d *config.Document) error { d.Settings.ActiveNodeID = id; return nil })
 			}

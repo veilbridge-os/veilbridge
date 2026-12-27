@@ -317,6 +317,18 @@ func (r *tunnelRouter) Up(dev string, allowed []string) error {
 		return err
 	}
 	r.flush()
+	return r.replaceLocked(dev, allowed)
+}
+
+// Replace never flushes the live table. Each covered prefix changes in
+// place. Closing the retired TUN drops routes unique to that interface.
+func (r *tunnelRouter) Replace(dev string, allowed []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.replaceLocked(dev, allowed)
+}
+
+func (r *tunnelRouter) replaceLocked(dev string, allowed []string) error {
 	if len(allowed) == 0 {
 		allowed = []string{"0.0.0.0/0", "::/0"}
 	}

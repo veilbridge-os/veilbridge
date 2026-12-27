@@ -13,6 +13,7 @@ import (
 // these map to WireGuard UAPI keys plus the Amnezia obfuscation params. See
 // DESIGN §5.2 and internal/config.NodeSecret.
 type NodeConfig struct {
+	Restore bool
 	// PrivateKey of this peer (base64).
 	PrivateKey string
 	// PeerPublicKey of the server (base64).
@@ -28,7 +29,9 @@ type NodeConfig struct {
 	// AllowedIPs routed into the tunnel.
 	AllowedIPs []string
 	// PersistentKeepalive in seconds (0 = off).
-	PersistentKeepalive int
+	PersistentKeepalive      int
+	PersistentKeepaliveRange string
+	MTU                      int
 	// Obfuscation holds AmneziaWG UAPI params (jc, jmin, jmax, s1-s4, h1-h4),
 	// passed through opaquely to the engine.
 	Obfuscation map[string]string
@@ -44,6 +47,8 @@ type Dialer interface {
 
 // Stats is a point-in-time view of a tunnel.
 type Stats struct {
+	DataConfirmed bool
+	DNSWarning    bool
 	// HandshakeAgeSec is seconds since the last handshake; -1 means never.
 	// This is the source of truth for liveness (D-5).
 	HandshakeAgeSec int
@@ -51,8 +56,8 @@ type Stats struct {
 	TxBytes         int64
 }
 
-// Engine drives a single VPN tunnel. One process may run one Engine at a time
-// (the active node). Implementations: netstackEngine (userspace, no kernel TUN)
+// Engine drives one tunnel. Only the selected engine receives user traffic.
+// Implementations: netstackEngine (userspace, no kernel TUN)
 // and kernelEngine (real awg0 interface, the product path). See DESIGN §5.2.
 type Engine interface {
 	// Up brings the tunnel up with cfg. It is an error to call Up twice without

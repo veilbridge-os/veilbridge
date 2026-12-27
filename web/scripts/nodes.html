@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nodes local regression</title>
+<div id="app" style="padding: 16px"></div>
+<script type="module">
+// Run with npm run dev, then open /scripts/nodes.html. No device or login.
+import { createApp } from 'vue'
+import { i18n } from '../src/i18n'
+import Nodes from '../src/views/Nodes.vue'
+import 'element-plus/theme-chalk/el-message.css'
+import 'element-plus/theme-chalk/el-message-box.css'
+import '../src/styles/tokens.css'
+
+const rows = []
+let seq = 0
+let fail = true
+let delayList = false
+let cancel
+let hold = true
+window.fetch = async (path, init) => {
+  if (path.endsWith('/attempts/test-attempt/cancel')) {
+    cancel()
+    return new Response(null,{status:204})
+  }
+  const match = /^\/api\/v1\/nodes(?:\/([^/]+)(?:\/(activate|deactivate))?)?$/.exec(path)
+  if (!match) throw Error('Unexpected request')
+  const [, id, action] = match
+  if (init.method === 'GET') {
+    const response = Response.json(rows)
+    if (delayList) {
+      delayList = false
+      await new Promise(resolve => setTimeout(resolve, 600))
+    }
+    return response
+  }
+  if (id === 'import') {
+    const n = String(++seq).padStart(4,'0')
+    const row = {node: {id:n, name:'AmneziaWG '+n},status:{active:false,handshakeAgeSec:-1}}
+    rows.push(row)
+    return Response.json([row.node],{status:201})
+  }
+  const i = rows.findIndex(row=>row.node.id===id)
+  if (i<0) throw Error('Missing profile')
+  if (action==='activate') {
+    if (i===1 && hold) {
+      hold=false
+      rows[i].status.attemptId='test-attempt'
+      await new Promise(resolve=>{cancel=resolve})
+      delete rows[i].status.attemptId
+      return Response.json({detail:'context canceled'},{status:409})
+    }
+    if (i===1 && fail) {
+      fail = false
+      rows[i].status.lastError='server did not complete the handshake'
+      return Response.json({detail:rows[i].status.lastError},{status:502})
+    }
+    const previous = rows.find(row=>row.status.active)?.node.id
+    for (const row of rows) row.status={active:row.node.id===id,handshakeAgeSec:5,dataConfirmed:row===rows[0],previousId:row.node.id===id ? previous : undefined}
+    return Response.json({})
+  }
+  if (action==='deactivate') rows[i].status={active:false,handshakeAgeSec:-1}
+  else if (init.method==='DELETE') rows.splice(i,1)
+  else throw Error('Unexpected action')
+  return new Response(null,{status:204})
+}
+i18n.global.locale.value='ru'
+createApp(Nodes).use(i18n).mount('#app')
+const wait = async (predicate) => {
+  for (let i=0;i<100;i++) {
+    const result=predicate();if (result) return result
+    await new Promise(resolve=>setTimeout(resolve,40))
+  }
+  throw Error('timeout')
+}
+const articles=()=>document.querySelectorAll('article')
+const button=(scope,label)=>[...scope.querySelectorAll('button')].find(b=>b.textContent.trim()===label && !b.disabled)
+async function click(scope,label) {
+  const target=await wait(()=>button(scope,label))
+  target.click()
+  await new Promise(resolve=>setTimeout(resolve,60))
+}
+const check=(x)=>{if(!x)throw Error('assertion')}
+async function run(){
+  await new Promise(resolve=>setTimeout(resolve,200))
+  for (let i=1;i<=2;i++) {
+    await click(document,'Импорт конфига')
+    await wait(()=>document.querySelector('textarea'))
+    const text=document.querySelector('textarea')
+    text.value='synthetic profile '+i
+    text.dispatchEvent(new Event('input',{bubbles:true}))
+    await click(document,'Импорт')
+    await wait(()=>articles().length===i)
+    await new Promise(resolve=>setTimeout(resolve,400))
+  }
+  await click(articles()[0],'Включить')
+  await click(articles()[1],'Включить')
+  await wait(()=>button(articles()[1],'Отменить подключение'))
+  check(articles()[1].textContent.includes('Подключение к AmneziaWG 0002'))
+  if (location.search === '?connecting') return
+  await click(articles()[1],'Отменить подключение')
+  await wait(()=>button(articles()[0],'Отключить'))
+  await click(articles()[1],'Включить')
+  check(button(articles()[0],'Отключить') && articles()[1].textContent.includes('не ответил'))
+  check(document.documentElement.scrollWidth<=innerWidth)
+  await click(articles()[1],'Включить')
+  check(articles()[1].textContent.includes('передача данных'))
+  check(document.documentElement.scrollWidth <= innerWidth)
+  if (location.search === '?pending') return
+  await click(articles()[1],'Вернуться на прежний')
+  check(articles()[0].textContent.includes('Работает'))
+  await click(articles()[1],'Включить')
+  await click(articles()[1],'Отключить')
+  check(articles().length===2 && button(articles()[1],'Включить'))
+  rows[0].status.restoring = true
+  await click(document,'Обновить')
+  check(articles()[0].textContent.includes('повторного подключения'))
+  await click(articles()[0],'Отключить')
+  check(button(articles()[0],'Включить'))
+  await click(articles()[0],'Включить')
+  await click(articles()[1],'Включить')
+  await click(articles()[0],'Удалить')
+  delayList = true
+  await click(document,'Обновить')
+  await wait(()=>document.querySelector('.el-message-box__btns .el-button--primary'))
+  Array.from(document.querySelectorAll('.el-message-box__btns .el-button--primary')).at(-1).click()
+  await wait(()=>articles().length===1)
+  await new Promise(resolve=>setTimeout(resolve,750))
+  check(articles().length===1)
+  check(!button(articles()[0],'Вернуться на прежний'))
+  check(button(articles()[0],'Отключить'))
+  await new Promise(resolve=>setTimeout(resolve,450))
+  await click(articles()[0],'Удалить')
+  await wait(()=>document.querySelector('.el-message-box__btns .el-button--primary'))
+  Array.from(document.querySelectorAll('.el-message-box__btns .el-button--primary')).at(-1).click()
+  await wait(()=>articles().length===0)
+  check(rows.length===0)
+  document.title='PASS '+innerWidth
+}
+run().catch(e=>{document.title='FAIL '+e.message;console.error(e)})
+</script>
+</html>

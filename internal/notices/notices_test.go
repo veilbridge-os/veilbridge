@@ -661,7 +661,7 @@ func TestGoComponentsOfThisRepository(t *testing.T) {
 		}
 	}
 	// Anchors: if these are gone, the listing broke, not the dependencies.
-	for _, name := range []string{stdlibName, "golang.org/x/sys", "github.com/amnezia-vpn/amneziawg-go"} {
+	for _, name := range []string{stdlibName, "golang.org/x/sys", "github.com/amnezia-vpn/amneziawg-go/v3"} {
 		if _, ok := byName[name]; !ok {
 			t.Errorf("%s is not in the list of %d", name, len(list))
 		}

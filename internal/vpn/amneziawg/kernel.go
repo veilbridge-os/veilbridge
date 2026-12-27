@@ -1,14 +1,18 @@
 package amneziawg
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"net/netip"
 	"os/exec"
 	"sync"
 
-	"github.com/amnezia-vpn/amneziawg-go/conn"
-	"github.com/amnezia-vpn/amneziawg-go/device"
-	"github.com/amnezia-vpn/amneziawg-go/tun"
+	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
+	"github.com/amnezia-vpn/amneziawg-go/v3/device"
+	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
 
+	"github.com/veilbridge-os/veilbridge/internal/awgnetstack"
 	"github.com/veilbridge-os/veilbridge/internal/vpn"
 )
 
@@ -22,44 +26,56 @@ import (
 // Both satisfy vpn.Engine, so the tunnel implementation is a swappable detail:
 // this one needs kmod-tun and root, the netstack one needs neither.
 type kernelEngine struct {
-	mu   sync.Mutex
-	dev  *device.Device
-	mtu  int
+	mu      sync.Mutex
+	traffic *trafficTun
+	dev     *device.Device
+
 	name string // interface name, e.g. "awg0"
-	// addr/allowed retained so Down can be a clean no-op even if link teardown
-	// is implicit (closing the TUN removes the interface and its routes).
-	addr string
 }
 
 // NewKernelEngine returns an Engine that tunnels via a kernel TUN interface.
 func NewKernelEngine() vpn.Engine {
 	// The package's firewall include states the MSS for this MTU and matches
 	// this name (packaging/openwrt/usr/share/nftables.d): change them together.
-	return &kernelEngine{mtu: 1420, name: "awg0"}
+	return &kernelEngine{name: "awg0"}
 }
 
-func (e *kernelEngine) Up(cfg vpn.NodeConfig) error {
+func (e *kernelEngine) Up(cfg vpn.NodeConfig) error { return e.UpContext(context.Background(), cfg) }
+
+func (e *kernelEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.dev != nil {
 		return fmt.Errorf("amneziawg: kernel engine already up (call Down first)")
 	}
 
-	if _, err := parseAddrOnly(cfg.Address); err != nil {
-		return fmt.Errorf("amneziawg: address: %w", err)
+	local, err := parseAddrOnly(cfg.Address)
+	if err != nil {
+		return fmt.Errorf("amneziawg: invalid tunnel address")
 	}
 
-	tunDev, err := tun.CreateTUN(e.name, e.mtu)
+	if _, err := net.InterfaceByName(e.name); err == nil {
+		return fmt.Errorf("tunnel interface already in use")
+	}
+	tunDev, err := tun.CreateTUN(e.name, tunnelMTU(cfg))
 	if err != nil {
 		return fmt.Errorf("amneziawg: create kernel tun %q (need root + /dev/net/tun): %w", e.name, err)
 	}
-	// The kernel may hand back a different name (rare on Linux); honor it.
-	if real, err := tunDev.Name(); err == nil && real != "" {
-		e.name = real
+	// A different name would not match the firewall rules.
+	if real, err := tunDev.Name(); err != nil || real != e.name {
+		tunDev.Close()
+		return fmt.Errorf("unexpected tunnel interface")
 	}
 
-	dev := device.NewDevice(tunDev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "veilbridge: "))
-	uapi, err := uapiConfig(cfg)
+	probe, network, err := awgnetstack.CreateNetTUN([]netip.Addr{local}, nil, tunnelMTU(cfg))
+	if err != nil {
+		tunDev.Close()
+		return err
+	}
+	staged := &stagedTun{Device: tunDev, probe: probe}
+	traffic := &trafficTun{Device: staged}
+	dev := device.NewDevice(traffic, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, "veilbridge: "))
+	uapi, err := uapiContext(ctx, cfg)
 	if err != nil {
 		dev.Close()
 		return fmt.Errorf("amneziawg: build uapi: %w", err)
@@ -69,7 +85,7 @@ func (e *kernelEngine) Up(cfg vpn.NodeConfig) error {
 	uapi = fmt.Sprintf("fwmark=%d\n", vpn.BypassMark) + uapi
 	if err := dev.IpcSet(uapi); err != nil {
 		dev.Close()
-		return fmt.Errorf("amneziawg: ipc set: %w", err)
+		return fmt.Errorf("amneziawg: device rejected profile parameters")
 	}
 	if err := dev.Up(); err != nil {
 		dev.Close()
@@ -79,13 +95,19 @@ func (e *kernelEngine) Up(cfg vpn.NodeConfig) error {
 	// Bring the OS interface up with its tunnel address. `ip` is present on
 	// OpenWrt (busybox or ip-full), so this stays portable across targets
 	// instead of binding to a netlink library.
+	if err := traffic.start(ctx, dev, network, cfg); err != nil {
+		dev.Close()
+		return err
+	}
 	if err := e.configureLink(cfg); err != nil {
 		dev.Close()
 		return fmt.Errorf("amneziawg: configure link: %w", err)
 	}
 
+	staged.promote()
+	e.traffic = traffic
 	e.dev = dev
-	e.addr = cfg.Address
+
 	return nil
 }
 
@@ -94,7 +116,12 @@ func (e *kernelEngine) Up(cfg vpn.NodeConfig) error {
 // OS adapter owns (D-73, D-82). Writing them into the main table took the
 // table away from netifd and made marked traffic follow the uplink (#47).
 func (e *kernelEngine) configureLink(cfg vpn.NodeConfig) error {
-	if err := ipCmd("addr", "add", cfg.Address, "dev", e.name); err != nil {
+	args := []string{"addr", "add", cfg.Address, "dev", e.name}
+	// BusyBox ip lacks noprefixroute. Host addresses need no prefix route.
+	if p, err := netip.ParsePrefix(cfg.Address); err == nil && p.Bits() != p.Addr().BitLen() {
+		args = append(args, "noprefixroute")
+	}
+	if err := ipCmd(args...); err != nil {
 		return err
 	}
 	return ipCmd("link", "set", "up", "dev", e.name)
@@ -109,7 +136,8 @@ func (e *kernelEngine) Down() error {
 	// Closing the device removes the kernel TUN, which drops its addr and routes.
 	e.dev.Close()
 	e.dev = nil
-	e.addr = ""
+	e.traffic = nil
+
 	return nil
 }
 
@@ -123,7 +151,7 @@ func (e *kernelEngine) Stats() (vpn.Stats, error) {
 	if err != nil {
 		return vpn.Stats{HandshakeAgeSec: -1}, fmt.Errorf("amneziawg: ipc get: %w", err)
 	}
-	return parseStats(raw), nil
+	return e.traffic.stats(raw), nil
 }
 
 // Dialer returns nil: the kernel engine forwards traffic transparently via
@@ -145,14 +173,22 @@ func (e *kernelEngine) TunName() string {
 	return e.name
 }
 
-// ipCmd runs `ip <args...>`, surfacing the command output on failure.
+// Keep interface addresses and command output out of errors.
 func ipCmd(args ...string) error {
-	out, err := exec.Command("ip", args...).CombinedOutput()
+	err := exec.Command("ip", args...).Run()
 	if err != nil {
-		return fmt.Errorf("ip %v: %w: %s", args, err, string(out))
+		return fmt.Errorf("ip: %w", err)
 	}
 	return nil
 }
 
 // Compile-time check.
 var _ vpn.Engine = (*kernelEngine)(nil)
+
+func (e *kernelEngine) Candidate() vpn.Engine {
+	name := "vbawg1"
+	if e.TunName() == name {
+		name = "awg0"
+	}
+	return &kernelEngine{name: name}
+}

@@ -21,7 +21,7 @@ S2 = 86
 H1 = 1111111111
 H2 = 2222222222
 H3 = 3333333333
-H4 = 4444444444
+H4 = 4044444444
 
 [Peer]
 PublicKey = c2VydmVycHVibGlja2V5ZXhhbXBsZWJhc2U2NHN0cmluZ2hlcmU=
@@ -63,19 +63,19 @@ func TestParse(t *testing.T) {
 		t.Errorf("keepalive = %d, want 15", sec.PersistentKeepalive)
 	}
 	// Obfuscation keys must survive — VeilBridge supports what Keenetic hides.
-	for k, want := range map[string]string{"jc": "5", "jmin": "50", "jmax": "1000", "s1": "37", "h1": "1111111111", "h4": "4444444444"} {
+	for k, want := range map[string]string{"jc": "5", "jmin": "50", "jmax": "1000", "s1": "37", "h1": "1111111111", "h4": "4044444444"} {
 		if sec.Obfuscation[k] != want {
 			t.Errorf("obfuscation[%q] = %q, want %q", k, sec.Obfuscation[k], want)
 		}
 	}
 }
 
-// TestParseStableID: same peer key → same node ID (re-import idempotency).
+// TestParseStableID: same profile → same node ID (re-import idempotency).
 func TestParseStableID(t *testing.T) {
 	a, _, _ := amneziawg.Parse("x", []byte(sampleConf))
 	b, _, _ := amneziawg.Parse("y", []byte(sampleConf))
 	if a.ID != b.ID {
-		t.Errorf("same peer key gave different IDs: %q vs %q", a.ID, b.ID)
+		t.Errorf("same profile gave different IDs: %q vs %q", a.ID, b.ID)
 	}
 }
 

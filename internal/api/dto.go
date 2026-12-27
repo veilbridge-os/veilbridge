@@ -23,6 +23,11 @@ type LoginOutput struct {
 
 // --- nodes ---
 
+type CancelActivationInput struct {
+	ID      string `path:"id"`
+	Attempt string `path:"attempt"`
+}
+
 type NodeIDInput struct {
 	ID string `path:"id" doc:"Node ID"`
 }

@@ -160,6 +160,9 @@ func TestSwitchingTheTunnelForgetsTheExit(t *testing.T) {
 		info(t, sys)
 		time.Sleep(time.Second)
 		exit = "203.0.113.99"
+		if err := v.Deactivate(id); err != nil {
+			t.Fatal(err)
+		}
 		if err := v.Activate(id); err != nil {
 			t.Fatalf("activate again: %v", err)
 		}
@@ -494,6 +497,9 @@ func TestNoTunnelAfterItIsRemovedOrFailsToComeUp(t *testing.T) {
 	id := nodes[0].ID
 	if err := v.Activate(id); err != nil || v.upKey() == "" {
 		t.Fatalf("activate: %v, key %q", err, v.upKey())
+	}
+	if err := v.Deactivate(id); err != nil {
+		t.Fatal(err)
 	}
 	eng.upErr = errors.New("no such host")
 	if err := v.Activate(id); err == nil || v.upKey() != "" {

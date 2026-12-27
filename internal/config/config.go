@@ -33,7 +33,9 @@ type NodeSecret struct {
 	// AllowedIPs routed into the tunnel (e.g. "0.0.0.0/0").
 	AllowedIPs []string `json:"allowedIPs,omitempty"`
 	// PersistentKeepalive in seconds (0 = off).
-	PersistentKeepalive int `json:"persistentKeepalive,omitempty"`
+	PersistentKeepalive      int    `json:"persistentKeepalive,omitempty"`
+	PersistentKeepaliveRange string `json:"persistentKeepaliveRange,omitempty"`
+	MTU                      int    `json:"mtu,omitempty"`
 	// Obfuscation holds AmneziaWG params: jc, jmin, jmax, s1-s4, h1-h4.
 	// Kept as a map so the parser and engine pass them through opaquely.
 	Obfuscation map[string]string `json:"obfuscation,omitempty"`

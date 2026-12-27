@@ -1,10 +1,8 @@
 package openwrt
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/veilbridge-os/veilbridge/internal/adapters/openwrt/ubus"
 	"github.com/veilbridge-os/veilbridge/internal/config"
@@ -57,14 +55,7 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 	r.refusal = v.routingRefusal
 	r.conn = v.rulesConnection
 	pr := newRouteProber()
-	pr.tunnel = func() (string, string, string) {
-		dev := v.activeTunName()
-		if dev == "" {
-			return "", "", ""
-		}
-		c := v.connectionName()
-		return dev, c.NodeID, c.Name
-	}
+	pr.tunnel = v.probeConnection
 	pr.egressTunnel = func() string {
 		if dev := v.activeTunName(); dev != "" {
 			return s.egressViaInterface(dev)
@@ -126,27 +117,6 @@ func (a *Adapter) Capabilities() core.Capabilities { return a.caps }
 // Applier exposes the uci-backed transaction. See uci.go for why a snapshot is
 // a tarball of /etc/config and not a `uci export`.
 func (a *Adapter) Applier() core.ConfigApplier { return a.applier }
-
-// defaultName derives a node name from a .conf. AmneziaWG configs carry no name,
-// so we look for a leading "# Name = ..." comment (some panels emit one); failing
-// that, the parser's stable ID-derived name is used by callers. Returns "" to let
-// the parser/caller decide when nothing useful is found.
-func defaultName(raw []byte) string {
-	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if !strings.HasPrefix(line, "#") {
-			continue
-		}
-		body := strings.TrimSpace(strings.TrimPrefix(line, "#"))
-		if k, v, ok := strings.Cut(body, "="); ok && strings.EqualFold(strings.TrimSpace(k), "name") {
-			if name := strings.TrimSpace(v); name != "" {
-				return name
-			}
-		}
-	}
-	return "amneziawg-node"
-}
 
 // Compile-time guarantees.
 var (

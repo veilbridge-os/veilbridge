@@ -188,6 +188,15 @@ func (s *Server) register() {
 		Summary: "Switch the active exit to this node", Tags: []string{"nodes"}, Middlewares: authed, Security: authSec,
 	}, s.activateNode)
 	huma.Register(s.api, huma.Operation{
+		OperationID: "cancelActivation", Method: http.MethodPost, Path: "/nodes/{id}/attempts/{attempt}/cancel",
+		Summary: "Cancel this connection attempt", Tags: []string{"nodes"}, DefaultStatus: http.StatusNoContent, Middlewares: authed, Security: authSec,
+	}, s.cancelActivation)
+	huma.Register(s.api, huma.Operation{
+		OperationID: "deactivateNode", Method: http.MethodPost, Path: "/nodes/{id}/deactivate",
+		Summary: "Disconnect or cancel recovery without removing a profile", Tags: []string{"nodes"},
+		DefaultStatus: http.StatusNoContent, Middlewares: authed, Security: authSec,
+	}, s.deactivateNode)
+	huma.Register(s.api, huma.Operation{
 		OperationID: "nodeStatus", Method: http.MethodGet, Path: "/nodes/{id}/status",
 		Summary: "Fresh status for one node", Tags: []string{"nodes"}, Middlewares: authed, Security: authSec,
 	}, s.nodeStatus)
@@ -441,19 +450,18 @@ func (s *Server) login(ctx context.Context, in *LoginInput) (*LoginOutput, error
 }
 
 func (s *Server) listNodes(ctx context.Context, _ *struct{}) (*NodesOutput, error) {
-	nodes, err := s.adapter.VPN().ListNodes()
+	nodes, err := s.adapter.VPN().NodesWithStatus()
 	if err != nil {
-		return nil, huma.Error500InternalServerError("list nodes", err)
+		return nil, huma.Error500InternalServerError("cannot read profiles")
 	}
-	out := &NodesOutput{Body: make([]core.NodeWithStatus, 0, len(nodes))}
-	for _, n := range nodes {
-		nw := core.NodeWithStatus{Node: n}
-		if st, err := s.adapter.VPN().Status(n.ID); err == nil {
-			nw.Status = &st
-		}
-		out.Body = append(out.Body, nw)
+	return &NodesOutput{Body: nodes}, nil
+}
+
+func (s *Server) deactivateNode(_ context.Context, in *NodeIDInput) (*struct{}, error) {
+	if err := s.adapter.VPN().Deactivate(in.ID); err != nil {
+		return nil, huma.Error500InternalServerError("cannot disconnect profile")
 	}
-	return out, nil
+	return nil, nil
 }
 
 func (s *Server) importNodes(ctx context.Context, in *ImportInput) (*ImportOutput, error) {
@@ -477,7 +485,10 @@ func (s *Server) importNodes(ctx context.Context, in *ImportInput) (*ImportOutpu
 
 func (s *Server) removeNode(ctx context.Context, in *NodeIDInput) (*struct{}, error) {
 	if err := s.adapter.VPN().RemoveNode(in.ID); err != nil {
-		return nil, huma.Error404NotFound("remove node", err)
+		if errors.Is(err, core.ErrNodeNotFound) {
+			return nil, huma.Error404NotFound("profile not found")
+		}
+		return nil, huma.Error500InternalServerError("cannot save profile removal")
 	}
 	return nil, nil
 }
@@ -497,8 +508,18 @@ func (s *Server) getCapabilities(_ context.Context, _ *struct{}) (*CapabilitiesO
 	return &CapabilitiesOutput{Body: caps}, nil
 }
 
+func (s *Server) cancelActivation(_ context.Context, in *CancelActivationInput) (*struct{}, error) {
+	if err := s.adapter.VPN().CancelActivation(in.ID, in.Attempt); err != nil {
+		return nil, huma.Error409Conflict("attempt finished", err)
+	}
+	return nil, nil
+}
+
 func (s *Server) activateNode(ctx context.Context, in *NodeIDInput) (*SystemOutput, error) {
-	if err := s.adapter.VPN().Activate(in.ID); err != nil {
+	if err := s.adapter.VPN().ActivateContext(ctx, in.ID); err != nil {
+		if errors.Is(err, core.ErrConnecting) || errors.Is(err, context.Canceled) {
+			return nil, huma.Error409Conflict("activate node", err)
+		}
 		return nil, huma.Error502BadGateway("activate node", err)
 	}
 	info, err := s.adapter.System().Info()

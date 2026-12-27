@@ -4,6 +4,7 @@
 package mock
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -58,8 +59,16 @@ func (m *VPN) RemoveNode(id string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("mock: node %q not found", id)
+	return core.ErrNodeNotFound
 }
+
+func (m *VPN) ActivateContext(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return m.Activate(id)
+}
+func (m *VPN) CancelActivation(string, string) error { return core.ErrAttemptGone }
 
 func (m *VPN) Activate(id string) error {
 	m.mu.Lock()
@@ -76,6 +85,10 @@ func (m *VPN) Activate(id string) error {
 func (m *VPN) Status(id string) (core.NodeStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.statusLocked(id)
+}
+
+func (m *VPN) statusLocked(id string) (core.NodeStatus, error) {
 	for _, n := range m.nodes {
 		if n.ID == id {
 			// Only the node that is on has a tunnel, so only it has shaken
@@ -492,6 +505,7 @@ func (*Adapter) Capabilities() core.Capabilities {
 		},
 	}
 }
+
 func (a *Adapter) VPN() core.VPNManager         { return a.vpn }
 func (a *Adapter) Routing() core.RoutingManager { return a.routing }
 func (a *Adapter) System() core.SystemManager   { return a.system }
@@ -535,22 +549,27 @@ func (WiFi) Status() (core.WiFiStatus, error) {
 		Here:  nil,
 	}, nil
 }
+
 func (WiFi) WiFiPassword(id string) (string, error) {
 	if id == "guest_radio0" {
 		return "guest-tea-815", nil
 	}
 	return "river-lamp-2026", nil
 }
+
 func (WiFi) StageRadio(string, core.RadioConfig) ([]core.ConfigChange, error) {
 	return nil, core.ErrNotImplemented
 }
+
 func (WiFi) StageCountry(string) ([]core.ConfigChange, error) { return nil, core.ErrNotImplemented }
 func (WiFi) StageAccess(string, core.AccessConfig) ([]core.ConfigChange, error) {
 	return nil, core.ErrNotImplemented
 }
+
 func (WiFi) StageGuest(core.GuestConfig) ([]core.ConfigChange, error) {
 	return nil, core.ErrNotImplemented
 }
+
 func (WiFi) StageGuestEnabled(bool) ([]core.ConfigChange, error) { return nil, core.ErrNotImplemented }
 func (WiFi) StageGuestRemove() ([]core.ConfigChange, error)      { return nil, core.ErrNotImplemented }
 
@@ -569,3 +588,23 @@ var (
 	_ core.WiFiProvider     = (*Adapter)(nil)
 	_ core.WiFiGuestManager = WiFi{}
 )
+
+func (m *VPN) Deactivate(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active == id {
+		m.active = ""
+	}
+	return nil
+}
+
+func (m *VPN) NodesWithStatus() ([]core.NodeWithStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]core.NodeWithStatus, 0, len(m.nodes))
+	for _, n := range m.nodes {
+		st, _ := m.statusLocked(n.ID)
+		out = append(out, core.NodeWithStatus{Node: n, Status: &st})
+	}
+	return out, nil
+}

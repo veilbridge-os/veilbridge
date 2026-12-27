@@ -45,7 +45,8 @@ const (
 // peer keys, obfuscation) are NOT held here — they live in the config store and
 // never cross the API boundary. See DESIGN §2, D-3.
 type Node struct {
-	// ID is stable, derived from the peer public key.
+	Warnings []string `json:"warnings,omitempty"`
+	// ID is stable, preserved for legacy profiles.
 	ID string `json:"id"`
 	// Name is human-readable, e.g. "NetherlandsAWG".
 	Name string `json:"name"`
@@ -58,9 +59,14 @@ type Node struct {
 // NodeStatus is the live state of a node. HandshakeAgeSec is the source of
 // truth for tunnel liveness (DESIGN §2, D-5) — not a ping, not an HTTP 200.
 type NodeStatus struct {
-	NodeID string `json:"nodeId"`
+	AttemptID     string `json:"attemptId,omitempty"`
+	DataConfirmed bool   `json:"dataConfirmed,omitempty"`
+	DNSWarning    bool   `json:"dnsWarning,omitempty"`
+	PreviousID    string `json:"previousId,omitempty"`
+	NodeID        string `json:"nodeId"`
 	// Active is true when this node is the current egress.
-	Active bool `json:"active"`
+	Active    bool `json:"active"`
+	Restoring bool `json:"restoring,omitempty"`
 	// HandshakeAgeSec is seconds since the last handshake; -1 means never.
 	HandshakeAgeSec int `json:"handshakeAgeSec"`
 	// LastError holds the most recent error string, if any.

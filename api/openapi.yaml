@@ -947,6 +947,12 @@ components:
           type: string
         name:
           type: string
+        warnings:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
       required:
         - id
         - name
@@ -965,6 +971,12 @@ components:
           type: string
         active:
           type: boolean
+        attemptId:
+          type: string
+        dataConfirmed:
+          type: boolean
+        dnsWarning:
+          type: boolean
         handshakeAgeSec:
           format: int64
           type: integer
@@ -972,6 +984,10 @@ components:
           type: string
         nodeId:
           type: string
+        previousId:
+          type: string
+        restoring:
+          type: boolean
         rxBytes:
           format: int64
           type: integer
@@ -3457,6 +3473,59 @@ paths:
       security:
         - bearerAuth: []
       summary: Switch the active exit to this node
+      tags:
+        - nodes
+  /nodes/{id}/attempts/{attempt}/cancel:
+    post:
+      operationId: cancelActivation
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: attempt
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearerAuth: []
+      summary: Cancel this connection attempt
+      tags:
+        - nodes
+  /nodes/{id}/deactivate:
+    post:
+      operationId: deactivateNode
+      parameters:
+        - description: Node ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Node ID
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearerAuth: []
+      summary: Disconnect or cancel recovery without removing a profile
       tags:
         - nodes
   /nodes/{id}/status:

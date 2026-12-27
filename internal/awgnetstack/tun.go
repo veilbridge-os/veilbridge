@@ -1,26 +1,8 @@
 /* SPDX-License-Identifier: MIT
  *
- * Copyright (C) 2017-2023 WireGuard LLC. All Rights Reserved.
+ * Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.
  */
 
-// Package awgnetstack is a VENDORED copy of amneziawg-go's tun/netstack package
-// (v1.0.4), MIT-licensed, kept verbatim except for the TWO patches documented below.
-//
-// Why vendored: amneziawg-go pins gVisor ~2025-06 where PacketBuffer.IsNil()
-// still exists, but that gVisor snapshot has a package-name inconsistency
-// (bridge_test vs stack_test) that breaks `go build`. The newer gVisor `go`
-// branch fixes that but removed IsNil(). We use the newer gVisor and apply the
-// fixes amneziawg upstream hasn't yet. See the architecture notes in CONTRIBUTING.md and
-// docs/embedding-notes.md.
-//
-// THE PATCHES (one line each):
-//   - in WriteNotify: pkt.IsNil() -> pkt == nil;
-//   - in CreateNetTUN: tcpip.AddrFromSlice(ip.AsSlice()).WithPrefix() ->
-//     netip.PrefixFrom(ip, ip.BitLen()), since gVisor ~2026-12 made
-//     tcpip.Address a netip.Addr and AddressWithPrefix a netip.Prefix.
-//
-// Re-derive when bumping amneziawg-go: diff this file against the upstream
-// tun/netstack/tun.go; only those two lines should differ.
 package awgnetstack
 
 import (
@@ -40,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/amnezia-vpn/amneziawg-go/tun"
+	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
 
 	"golang.org/x/net/dns/dnsmessage"
 	"gvisor.dev/gvisor/pkg/buffer"
@@ -61,6 +43,7 @@ type netTun struct {
 	ep             *channel.Endpoint
 	stack          *stack.Stack
 	events         chan tun.Event
+	notifyHandle   *channel.NotificationHandle
 	incomingPacket chan *buffer.View
 	mtu            int
 	dnsServers     []netip.Addr
@@ -88,7 +71,7 @@ func CreateNetTUN(localAddresses, dnsServers []netip.Addr, mtu int) (tun.Device,
 	if tcpipErr != nil {
 		return nil, nil, fmt.Errorf("could not enable TCP SACK: %v", tcpipErr)
 	}
-	dev.ep.AddNotify(dev)
+	dev.notifyHandle = dev.ep.AddNotify(dev)
 	tcpipErr = dev.stack.CreateNIC(1, dev.ep)
 	if tcpipErr != nil {
 		return nil, nil, fmt.Errorf("CreateNIC: %v", tcpipErr)
@@ -102,7 +85,7 @@ func CreateNetTUN(localAddresses, dnsServers []netip.Addr, mtu int) (tun.Device,
 		}
 		protoAddr := tcpip.ProtocolAddress{
 			Protocol:          protoNumber,
-			AddressWithPrefix: netip.PrefixFrom(ip, ip.BitLen()), // PATCH: upstream uses tcpip.AddrFromSlice(ip.AsSlice()).WithPrefix(); the address types are netip's in newer gVisor.
+			AddressWithPrefix: netip.PrefixFrom(ip, ip.BitLen()),
 		}
 		tcpipErr := dev.stack.AddProtocolAddress(1, protoAddr, stack.AddressProperties{})
 		if tcpipErr != nil {
@@ -173,7 +156,7 @@ func (tun *netTun) Write(buf [][]byte, offset int) (int, error) {
 
 func (tun *netTun) WriteNotify() {
 	pkt := tun.ep.Read()
-	if pkt == nil { // PATCH: upstream uses pkt.IsNil(); removed in newer gVisor.
+	if pkt == nil {
 		return
 	}
 
@@ -185,12 +168,13 @@ func (tun *netTun) WriteNotify() {
 
 func (tun *netTun) Close() error {
 	tun.stack.RemoveNIC(1)
+	tun.stack.Close()
+	tun.ep.RemoveNotify(tun.notifyHandle)
+	tun.ep.Close()
 
 	if tun.events != nil {
 		close(tun.events)
 	}
-
-	tun.ep.Close()
 
 	if tun.incomingPacket != nil {
 		close(tun.incomingPacket)

@@ -5,4 +5,4 @@
 # directory. At the end of the chain: the owner's own rules for traffic from
 # the LAN come first and still apply to traffic bound for the tunnel. Guests
 # are not let in: this is the lan zone's chain only.
-oifname "awg0" counter accept comment "VeilBridge: LAN to the tunnel"
+oifname { "awg0", "vbawg1" } counter accept comment "VeilBridge: LAN to the tunnel"

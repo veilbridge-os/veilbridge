@@ -86,7 +86,7 @@ func (m *systemManager) Info() (core.SystemInfo, error) {
 	// Which engine is actually driving tunnels (M1.7). Derived from the engine
 	// in hand rather than stored: a field could disagree with reality after a
 	// fallback, a type assertion cannot.
-	info.TunnelEngine = tunnelEngineKind(m.vpn.engine)
+	info.TunnelEngine = m.vpn.kind
 	m.enrich(&info)
 
 	// The two public addresses, from the last background measurement: this

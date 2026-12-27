@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/veilbridge-os/veilbridge/internal/config"
@@ -97,7 +98,7 @@ func TestPublicNodesHidesSecrets(t *testing.T) {
 	}
 	// core.Node has no secret field at all — this is a structural guarantee,
 	// asserted here so a future field addition that leaks secrets breaks a test.
-	if got := pub[0]; got != (core.Node{ID: "n1"}) {
+	if got := pub[0]; !reflect.DeepEqual(got, core.Node{ID: "n1"}) {
 		t.Errorf("public node carries unexpected data: %+v", got)
 	}
 }

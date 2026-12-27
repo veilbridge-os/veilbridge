@@ -1,6 +1,12 @@
 package core
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
+
+var ErrConnecting = errors.New("connection attempt already in progress")
+var ErrAttemptGone = errors.New("connection attempt already finished")
 
 // ErrNotImplemented is returned by roadmap stubs (NetworkManager, DeviceManager)
 // and by any manager method not yet built in the current version. Callers and the
@@ -19,6 +25,9 @@ var ErrNoWAN = errors.New("veilbridge: no interface carries a default route")
 // "could not read".
 var ErrNoLAN = errors.New("veilbridge: this device has no local network")
 
+// ErrNodeNotFound means the requested profile is no longer stored.
+var ErrNodeNotFound = errors.New("profile not found")
+
 // VPNManager owns VPN nodes and the active tunnel. The adapter implements it on
 // top of a tunnel engine — kernel-TUN by default, userspace netstack on devices
 // without kmod-tun. See DESIGN §4.
@@ -28,9 +37,13 @@ type VPNManager interface {
 	// ImportSubscription fetches and parses a subscription URL into nodes.
 	ImportSubscription(url string) ([]Node, error)
 	ListNodes() ([]Node, error)
+	NodesWithStatus() ([]NodeWithStatus, error)
 	RemoveNode(id string) error
 	// Activate brings up this node's tunnel and makes it the current egress.
 	Activate(id string) error
+	ActivateContext(context.Context, string) error
+	CancelActivation(string, string) error
+	Deactivate(id string) error
 	// Status returns the live status of one node (handshake age, rx/tx).
 	Status(id string) (NodeStatus, error)
 }
