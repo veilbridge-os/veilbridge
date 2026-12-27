@@ -3,9 +3,12 @@ package api_test
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/veilbridge-os/veilbridge/internal/api"
@@ -40,12 +43,15 @@ func (f *fakeWiFi) StageCountry(code string) ([]core.ConfigChange, error) {
 	f.asked = append(f.asked, "country "+code)
 	return []core.ConfigChange{{Label: "Wi-Fi country", To: code, Dangerous: true}}, f.err
 }
-func (f *fakeWiFi) StageAccess(id string, cfg core.AccessConfig) ([]core.ConfigChange, error) {
+func (f *fakeWiFi) PrepareAccess(id string, cfg core.AccessConfig) (*core.AccessPlan, error) {
 	f.asked = append(f.asked, "access "+id+" "+cfg.SSID)
 	if f.err != nil {
 		return nil, f.err
 	}
-	return []core.ConfigChange{{Label: "Network name", LabelKey: "wireless.wifiNet.ssid", From: "example-net", To: cfg.SSID}}, nil
+	if cfg.SSID == "example-net" {
+		return nil, nil
+	}
+	return &core.AccessPlan{Stage: func() error { return nil }, Changes: []core.ConfigChange{{Label: "Network name", LabelKey: "wireless.wifiNet.ssid", From: "example-net", To: cfg.SSID}}}, nil
 }
 
 // draftNetwork is the mock network with a draft that may hold edits.
@@ -350,5 +356,100 @@ func TestEditsRefusedWhenTheDraftCannotBeRead(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway || len(a.wifi.asked) != 0 {
 		t.Errorf("radio edit with an unreadable draft = %d asked %q, want 502 and nothing staged", resp.StatusCode, a.wifi.asked)
+	}
+}
+
+func TestAccessRefusesUnreadableDraft(t *testing.T) {
+	base, token, a := wifiServer(t)
+	a.net.draftErr = errors.New("read error")
+	resp := do(t, http.MethodPut, base+"/wifi/networks/net0", token, map[string]string{"ssid": "Example"})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway || commits(a) != 0 || len(a.wifi.asked) != 0 {
+		t.Fatal("unreadable draft was not protected")
+	}
+}
+
+func TestAccessPreflightResponses(t *testing.T) {
+	base, token, a := wifiServer(t)
+	ap := a.Adapter.Applier().(*mock.Applier)
+	for range 6 {
+		a.wifi.err = core.Refuse("password", errors.New("too short"))
+		resp := do(t, http.MethodPut, base+"/wifi/networks/net0", token, map[string]string{"ssid": "edit"})
+		resp.Body.Close()
+		if resp.StatusCode != 400 {
+			t.Fatal("expected rejection")
+		}
+		a.wifi.err = nil
+		resp = do(t, http.MethodPut, base+"/wifi/networks/net0", token, map[string]string{"ssid": "example-net"})
+		var body struct {
+			Changes []core.ConfigChange `json:"changes"`
+		}
+		err := json.NewDecoder(resp.Body).Decode(&body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || body.Changes == nil || len(body.Changes) != 0 {
+			t.Fatal("expected explicit empty list")
+		}
+	}
+	if ap.Snapshots != 0 || ap.Commits != 0 || ap.Reverts != 0 {
+		t.Fatal("preflight modified the device")
+	}
+}
+
+func TestDiscardConflictAndBlockedWrites(t *testing.T) {
+	base, token, a := wifiServer(t)
+	a.Adapter.Applier().(*mock.Applier).RevertErr = errors.New("failed")
+	st := decodeState(t, do(t, http.MethodPost, base+"/apply", token, map[string]int{"timeout_seconds": 30}))
+	if st.Phase != "awaiting_confirm" {
+		t.Fatal("missing transaction")
+	}
+	resp := do(t, http.MethodDelete, base+"/apply/changes", token, nil)
+	resp.Body.Close()
+	if resp.StatusCode != 409 {
+		t.Fatalf("discard returned %d", resp.StatusCode)
+	}
+	resp = do(t, http.MethodPost, base+"/apply/revert", token, nil)
+	resp.Body.Close()
+	resp = do(t, http.MethodPut, base+"/wifi/networks/net0", token, map[string]string{"ssid": "edit"})
+	resp.Body.Close()
+	if resp.StatusCode != 423 || len(a.wifi.asked) != 0 {
+		t.Fatal("blocked edit was not reported")
+	}
+}
+
+func TestWiFiStorageFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		snapshot, commit, revert error
+		status                   int
+	}{
+		{"full", syscall.ENOSPC, nil, nil, http.StatusInsufficientStorage},
+		{"io", syscall.EIO, nil, nil, http.StatusInternalServerError},
+		{"commit", nil, syscall.ENOSPC, nil, http.StatusInternalServerError},
+		{"restore", nil, syscall.ENOSPC, syscall.ENOSPC, http.StatusLocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, token, a := wifiServer(t)
+			ap := a.Adapter.Applier().(*mock.Applier)
+			if tc.snapshot != nil {
+				ap.SnapshotErr = &os.PathError{Op: "write", Path: "private-marker", Err: tc.snapshot}
+			}
+			ap.CommitErr, ap.RevertErr = tc.commit, tc.revert
+			resp := do(t, http.MethodPut, base+"/wifi/networks/net0", token, map[string]string{"ssid": "edit-marker"})
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != tc.status || strings.Contains(string(body), "marker") {
+				t.Fatalf("unexpected or unsafe response, status %d", resp.StatusCode)
+			}
+			if tc.snapshot != nil {
+				if ap.Commits != 0 || ap.Reverts != 0 || len(a.net.draft) != 0 {
+					t.Fatal("changed settings or draft before snapshot")
+				}
+			} else if ap.Commits != 1 || ap.Reverts != 1 {
+				t.Fatal("missing recovery attempt")
+			}
+			if tc.revert != nil && decodeState(t, do(t, http.MethodGet, base+"/apply", token, nil)).Phase != "revert_failed" {
+				t.Fatal("restore failure was hidden")
+			}
+		})
 	}
 }

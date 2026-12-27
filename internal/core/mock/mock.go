@@ -562,7 +562,7 @@ func (WiFi) StageRadio(string, core.RadioConfig) ([]core.ConfigChange, error) {
 }
 
 func (WiFi) StageCountry(string) ([]core.ConfigChange, error) { return nil, core.ErrNotImplemented }
-func (WiFi) StageAccess(string, core.AccessConfig) ([]core.ConfigChange, error) {
+func (WiFi) PrepareAccess(string, core.AccessConfig) (*core.AccessPlan, error) {
 	return nil, core.ErrNotImplemented
 }
 

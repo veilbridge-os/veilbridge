@@ -1,14 +1,19 @@
 package openwrt
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +46,7 @@ type uciApplier struct {
 	// snapshotDir persists snapshots, because the watchdog is only as good as
 	// its ability to revert after the daemon itself restarts.
 	snapshotDir string
+	storage     storage
 	// journal records the transaction that is live but not yet confirmed.
 	journal *applyJournal
 	// keepSnapshots bounds the directory on a device with ~40 MB of overlay.
@@ -83,6 +89,22 @@ var allowedCommands = map[string]bool{
 }
 
 func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return runWithLock(ctx, nil, name, args...)
+}
+
+// A writer can outlive a killed daemon. Pass its lock through exec so the
+// next process cannot restore a file while that writer is still replacing it.
+// Do not pass descriptors to service scripts, which may start long-lived jobs.
+func (j *applyJournal) run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if name == "uci" || name == "tar" {
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		return runWithLock(ctx, j.lockFile, name, args...)
+	}
+	return runCommand(ctx, name, args...)
+}
+
+func runWithLock(ctx context.Context, lock *os.File, name string, args ...string) ([]byte, error) {
 	if !allowedCommands[name] {
 		return nil, fmt.Errorf("refusing to run %q: not in the adapter's allow-list", name)
 	}
@@ -91,7 +113,11 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 	// go through a shell. The value form is what makes this seam injectable in
 	// tests — see commandRunner.
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	if lock != nil {
+		cmd.ExtraFiles = []*os.File{lock}
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return out, withoutSecrets(fmt.Errorf("%s %s: %w: %s",
 			name, strings.Join(args, " "), err, strings.TrimSpace(string(out))), args)
@@ -143,9 +169,10 @@ func (u *uciApplier) Journal() core.ApplyJournal {
 }
 
 func newUCIApplier() *uciApplier {
+	j := newApplyJournal("/etc/veilbridge/pending-apply.json")
 	return &uciApplier{
-		run:           runCommand,
-		journal:       newApplyJournal("/etc/veilbridge/pending-apply.json"),
+		run:           j.run,
+		journal:       j,
 		configRoot:    "/etc",
 		configDir:     "config",
 		snapshotDir:   "/etc/veilbridge/snapshots",
@@ -169,17 +196,78 @@ func (u *uciApplier) Snapshot() (core.Snapshot, error) {
 		return core.Snapshot{}, fmt.Errorf("snapshot /etc/config: archive is empty")
 	}
 
-	snap := core.Snapshot{
-		ID:      "uci-" + u.now().UTC().Format("20060102T150405Z"),
-		Taken:   u.now().UTC(),
-		Payload: payload,
+	if err := validateArchive(payload); err != nil {
+		return core.Snapshot{}, err
 	}
-	if err := u.persist(snap); err != nil {
-		// Persisting is best-effort: an in-memory snapshot still reverts a
-		// live daemon, which is the common case. Say so instead of failing.
-		return snap, nil
+	snap := core.Snapshot{Taken: u.now().UTC(), Payload: payload}
+	if err := u.persist(&snap); err != nil {
+		return core.Snapshot{}, err
 	}
 	return snap, nil
+}
+
+// Read through the gzip trailer, including the checksum, before any mutation.
+func validateArchive(payload []byte) error {
+	z, err := gzip.NewReader(bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	defer z.Close()
+	tr := tar.NewReader(z)
+	files := 0
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		name := strings.TrimPrefix(h.Name, "./")
+		if !strings.HasPrefix(name, "config/") || !filepath.IsLocal(name) || strings.Contains(name, "/../") {
+			return fmt.Errorf("invalid snapshot entry")
+		}
+		if h.Typeflag == tar.TypeReg {
+			files++
+		}
+	}
+	if files == 0 {
+		return fmt.Errorf("snapshot contains no files")
+	}
+	_, err = io.Copy(io.Discard, z)
+	return err
+}
+
+// Flush the files published by external tools before recording completion.
+func (u *uciApplier) syncConfig() error {
+	dir := filepath.Join(u.configRoot, u.configDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			if err := syncPath(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return u.storage.sync(dir)
+}
+
+// The human-readable diff can omit unrecognised or redundant edits. An
+// immediate commit must refuse even those, before it takes over the draft.
+func (u *uciApplier) CheckDraftEmpty() error {
+	ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
+	defer cancel()
+	b, err := u.run(ctx, "uci", "changes")
+	if err != nil {
+		return core.ErrDraftUnreadable
+	}
+	if len(bytes.TrimSpace(b)) != 0 {
+		return core.ErrDraftNotEmpty
+	}
+	return nil
 }
 
 // Commit makes the staged uci changes live and tells the services to reload.
@@ -189,6 +277,9 @@ func (u *uciApplier) Commit() error {
 
 	if _, err := u.run(ctx, "uci", "commit"); err != nil {
 		return fmt.Errorf("uci commit: %w", err)
+	}
+	if err := u.syncConfig(); err != nil {
+		return err
 	}
 	// reload_config is the OpenWrt way to let every service pick up its own
 	// config (it walks ucitrack). Restarting services by hand from here would
@@ -209,27 +300,25 @@ func (u *uciApplier) Revert(snap core.Snapshot) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	// Staged changes survive in /tmp/.uci and would be committed by the next
-	// commit, quietly re-applying what we are undoing right now.
+	if err := validateArchive(snap.Payload); err != nil {
+		return err
+	}
+	stored, err := u.LoadSnapshot(snap.ID)
+	if err != nil || !bytes.Equal(stored.Payload, snap.Payload) {
+		return fmt.Errorf("restore point missing or changed")
+	}
 	if err := u.dropStaged(ctx); err != nil {
 		return err
 	}
-
-	tmp, err := os.CreateTemp("", "veilbridge-revert-*.tar.gz")
-	if err != nil {
-		return fmt.Errorf("revert: temp file: %w", err)
+	if err := u.CheckDraftEmpty(); err != nil {
+		return err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(snap.Payload); err != nil {
-		tmp.Close()
-		return fmt.Errorf("revert: write archive: %w", err)
+	path := filepath.Join(u.snapshotDir, snap.ID+".tar.gz")
+	if _, err := u.run(ctx, "tar", "xzf", path, "-C", u.configRoot); err != nil {
+		return fmt.Errorf("cannot unpack snapshot")
 	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("revert: close archive: %w", err)
-	}
-
-	if _, err := u.run(ctx, "tar", "xzf", tmp.Name(), "-C", u.configRoot); err != nil {
-		return fmt.Errorf("revert: unpack snapshot %s: %w", snap.ID, err)
+	if err := u.syncConfig(); err != nil {
+		return err
 	}
 	if _, err := u.run(ctx, "/sbin/reload_config"); err != nil {
 		return fmt.Errorf("revert: reload_config after restoring %s: %w", snap.ID, err)
@@ -277,51 +366,66 @@ func stagedPackages(out string) []string {
 	return pkgs
 }
 
-// persist writes the snapshot next to the config and prunes old ones.
-func (u *uciApplier) persist(snap core.Snapshot) error {
+// Keep lexical ordering for rescue points, even across a clock adjustment.
+// The suffix sorts after the legacy .tar.gz extension.
+func (u *uciApplier) persist(snap *core.Snapshot) error {
 	if u.snapshotDir == "" {
-		return nil
+		return fmt.Errorf("missing snapshot directory")
 	}
-	if err := os.MkdirAll(u.snapshotDir, 0o700); err != nil {
+	if err := ensureDir(u.snapshotDir); err != nil {
 		return err
 	}
-	// The ID is generated here, but a file path built from a struct field is
-	// worth one cheap check: a snapshot named "../../etc/passwd" must never
-	// become a write outside the snapshot directory.
-	if snap.ID == "" || strings.ContainsAny(snap.ID, "/\\") || strings.Contains(snap.ID, "..") {
-		return fmt.Errorf("refusing to persist snapshot with unsafe id %q", snap.ID)
-	}
-	path := filepath.Join(u.snapshotDir, snap.ID+".tar.gz")
-	if err := os.WriteFile(path, snap.Payload, 0o600); err != nil {
-		return err
-	}
-	return u.prune()
-}
-
-// prune keeps the newest keepSnapshots archives. Overlay space on a router is
-// measured in tens of megabytes, so an unbounded directory is a real risk.
-func (u *uciApplier) prune() error {
 	entries, err := os.ReadDir(u.snapshotDir)
 	if err != nil {
 		return err
 	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasPrefix(e.Name(), "uci-") {
-			names = append(names, e.Name())
+	var ids []string
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".tar.gz")
+		if ok && snapshotName.MatchString(id) {
+			ids = append(ids, id)
 		}
 	}
-	if len(names) <= u.keepSnapshots {
-		return nil
-	}
-	// The ID is a sortable UTC timestamp, so lexical order is chronological.
-	sort.Strings(names)
-	for _, old := range names[:len(names)-u.keepSnapshots] {
-		if err := os.Remove(filepath.Join(u.snapshotDir, old)); err != nil {
-			// Worth reporting: a snapshot directory that cannot be pruned
-			// fills the overlay, and a full overlay breaks the next snapshot.
-			return fmt.Errorf("prune old snapshot %s: %w", old, err)
+	snap.ID = "uci-" + snap.Taken.Format("20060102T150405Z")
+	if len(ids) > 0 && ids[len(ids)-1] >= snap.ID {
+		base, seq, _ := strings.Cut(ids[len(ids)-1], "_")
+		n, _ := strconv.ParseUint(seq, 10, 64)
+		snap.ID = fmt.Sprintf("%s_%010d", base, n+1)
+		if !snapshotName.MatchString(snap.ID) {
+			return fmt.Errorf("snapshot sequence exhausted")
 		}
 	}
-	return nil
+	path := func(id string) string { return filepath.Join(u.snapshotDir, id+".tar.gz") }
+	if err := u.storage.replace(path(snap.ID), snap.Payload, 0600); err != nil {
+		return err
+	}
+	stored, err := u.LoadSnapshot(snap.ID)
+	if err != nil || !bytes.Equal(stored.Payload, snap.Payload) {
+		return fmt.Errorf("cannot verify saved snapshot")
+	}
+	// Never prune a pending transaction, including during forced rescue.
+	protected := ""
+	if u.journal != nil {
+		rec, pending, err := u.journal.Load()
+		if err != nil {
+			return err
+		}
+		if pending {
+			protected = rec.SnapshotID
+		}
+	}
+	excess := len(ids) + 1 - u.keepSnapshots
+	for _, id := range ids {
+		if excess <= 0 {
+			break
+		}
+		if id == protected {
+			continue
+		}
+		if err := os.Remove(path(id)); err != nil {
+			return err
+		}
+		excess--
+	}
+	return u.storage.sync(u.snapshotDir)
 }

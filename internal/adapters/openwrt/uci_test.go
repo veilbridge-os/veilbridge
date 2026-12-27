@@ -54,9 +54,13 @@ func (f *fakeRunner) sawPrefix(prefix string) bool {
 
 func newTestApplier(t *testing.T, f *fakeRunner) *uciApplier {
 	t.Helper()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	return &uciApplier{
 		run:           f.run,
-		configRoot:    "/etc",
+		configRoot:    root,
 		configDir:     "config",
 		snapshotDir:   t.TempDir(),
 		keepSnapshots: 3,
@@ -66,17 +70,17 @@ func newTestApplier(t *testing.T, f *fakeRunner) *uciApplier {
 
 func TestSnapshotPacksTheConfigDirectory(t *testing.T) {
 	f := newFakeRunner()
-	f.out["tar czf -"] = []byte("PACKED")
+	f.out["tar czf -"] = snapshotArchive(t, map[string]string{"network": "original"})
 	u := newTestApplier(t, f)
 
 	snap, err := u.Snapshot()
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	if string(snap.Payload) != "PACKED" {
+	if string(snap.Payload) != string(f.out["tar czf -"]) {
 		t.Fatalf("payload = %q, want the archive bytes", snap.Payload)
 	}
-	if want := "tar czf - -C /etc config"; f.calls[0] != want {
+	if want := "tar czf - -C " + u.configRoot + " config"; f.calls[0] != want {
 		t.Fatalf("first call = %q, want %q", f.calls[0], want)
 	}
 	if snap.ID == "" {
@@ -98,7 +102,7 @@ func TestSnapshotRefusesAnEmptyArchive(t *testing.T) {
 
 func TestSnapshotIsPersistedForLifeAfterARestart(t *testing.T) {
 	f := newFakeRunner()
-	f.out["tar czf -"] = []byte("PACKED")
+	f.out["tar czf -"] = snapshotArchive(t, map[string]string{"network": "original"})
 	u := newTestApplier(t, f)
 
 	snap, err := u.Snapshot()
@@ -109,7 +113,7 @@ func TestSnapshotIsPersistedForLifeAfterARestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshot not on disk: %v", err)
 	}
-	if string(data) != "PACKED" {
+	if string(data) != string(snap.Payload) {
 		t.Fatalf("stored payload = %q", data)
 	}
 }
@@ -118,7 +122,7 @@ func TestSnapshotIsPersistedForLifeAfterARestart(t *testing.T) {
 // directory eventually breaks the very operation it exists for.
 func TestOldSnapshotsArePruned(t *testing.T) {
 	f := newFakeRunner()
-	f.out["tar czf -"] = []byte("PACKED")
+	f.out["tar czf -"] = snapshotArchive(t, map[string]string{"network": "original"})
 	u := newTestApplier(t, f)
 
 	for i := range 6 {
@@ -175,7 +179,14 @@ func TestRevertDropsStagedChangesBeforeRestoring(t *testing.T) {
 	f.out["uci changes"] = []byte("network.lan.ipaddr='192.168.9.1'\n-firewall.@zone[1]\n")
 	u := newTestApplier(t, f)
 
-	err := u.Revert(core.Snapshot{ID: "uci-test", Payload: []byte("PACKED")})
+	u.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		b, err := f.run(ctx, name, args...)
+		if name == "uci" && args[0] == "revert" && args[1] == "network" {
+			delete(f.out, "uci changes")
+		}
+		return b, err
+	}
+	err := u.Revert(storedFixture(t, u))
 	if err != nil {
 		t.Fatalf("revert: %v", err)
 	}
@@ -183,7 +194,7 @@ func TestRevertDropsStagedChangesBeforeRestoring(t *testing.T) {
 	idxChanges, idxFirewall, idxNetwork, idxUnpack := -1, -1, -1, -1
 	for i, c := range f.calls {
 		switch {
-		case c == "uci changes":
+		case c == "uci changes" && idxChanges < 0:
 			idxChanges = i
 		case c == "uci revert firewall":
 			idxFirewall = i
@@ -208,7 +219,7 @@ func TestRevertUnpacksIntoTheConfigRoot(t *testing.T) {
 	f := newFakeRunner()
 	u := newTestApplier(t, f)
 
-	if err := u.Revert(core.Snapshot{ID: "uci-test", Payload: []byte("PACKED")}); err != nil {
+	if err := u.Revert(storedFixture(t, u)); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	var unpack string
@@ -217,7 +228,7 @@ func TestRevertUnpacksIntoTheConfigRoot(t *testing.T) {
 			unpack = c
 		}
 	}
-	if !strings.HasSuffix(unpack, "-C /etc") {
+	if !strings.HasSuffix(unpack, "-C "+u.configRoot) {
 		t.Fatalf("unpack call = %q, want it to target /etc", unpack)
 	}
 }
@@ -250,4 +261,13 @@ func TestStagedPackagesParsesUCIChangesOutput(t *testing.T) {
 			t.Fatalf("packages = %v, want %v", got, want)
 		}
 	}
+}
+
+func storedFixture(t *testing.T, u *uciApplier) core.Snapshot {
+	t.Helper()
+	snap := core.Snapshot{Taken: u.now().UTC(), Payload: snapshotArchive(t, map[string]string{"network": "original"})}
+	if err := u.persist(&snap); err != nil {
+		t.Fatal(err)
+	}
+	return snap
 }

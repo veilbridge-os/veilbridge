@@ -319,6 +319,7 @@ async function applyAccess() {
     await load()
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) accessFail.value = t('wifi.refusedDraft')
+    else if (e instanceof ApiError && e.status === 507) accessFail.value = t('wifi.noSpace')
     else if (e instanceof ApiError && Object.keys(e.fields).length) {
       formErr.value = Object.fromEntries(Object.entries(e.fields).map(([k, v]) => [k, v]))
       accessStep.value = 'form'

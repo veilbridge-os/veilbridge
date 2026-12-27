@@ -122,7 +122,7 @@ func (s *Server) registerWiFi(authed huma.Middlewares, authSec []map[string][]st
 			"There is no automatic revert: devices that saw the new password refused do not come back when the old one " +
 			"is restored. Refused with 409 while other changes wait in the draft or an apply awaits confirmation.",
 		Tags: []string{"wifi"}, Middlewares: authed, Security: authSec,
-		Errors: []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusNotImplemented},
+		Errors: []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusNotImplemented, http.StatusInsufficientStorage},
 	}, s.setWiFiAccess)
 
 	// The guest network (#58). Each edit changes the network and the
@@ -218,6 +218,9 @@ func (s *Server) removeWiFiGuest(_ context.Context, _ *struct{}) (*ChangesOutput
 
 // wifiError maps what the adapter says onto the answers the panel reacts to.
 func wifiError(what string, err error) error {
+	if errors.Is(err, core.ErrWritesBlocked) {
+		return blockedError()
+	}
 	switch {
 	case errors.Is(err, errGuestDraftPending):
 		return huma.Error409Conflict(err.Error())
@@ -307,27 +310,35 @@ func (s *Server) setWiFiAccess(_ context.Context, in *SetAccessInput) (*AccessOu
 	if !ok {
 		return nil, huma.Error501NotImplemented("this platform has no Wi-Fi")
 	}
-	var changes []core.ConfigChange
+	var plan *core.AccessPlan
 	_, err := s.apply.ApplyNow(func() error {
 		// Checked under the coordinator's lock: nothing can be staged into
 		// a transaction between this look and the commit.
 		if nw, ok := s.writer(); ok {
-			if staged, err := nw.StagedChanges(); err == nil && len(staged) > 0 {
+			staged, err := nw.StagedChanges()
+			if err != nil {
+				return errDraftUnreadable
+			}
+			if len(staged) > 0 {
 				return core.ErrDraftNotEmpty
 			}
 		}
 		var err error
-		changes, err = w.StageAccess(in.ID, in.Body)
+		plan, err = w.PrepareAccess(in.ID, in.Body)
 		if err != nil {
 			return err
 		}
-		if len(changes) == 0 {
-			return errNothingToApply
+		if plan == nil {
+			return core.ErrNoEdit
 		}
 		return nil
-	})
+	}, func() error { return plan.Stage() })
 	switch {
-	case errors.Is(err, errNothingToApply):
+	case errors.Is(err, core.ErrNoSpaceBeforeEdit):
+		return nil, huma.NewError(http.StatusInsufficientStorage, "Wi-Fi settings were not applied. The router is out of space. Free up space on the router and try again.")
+	case errors.Is(err, errDraftUnreadable), errors.Is(err, core.ErrDraftUnreadable):
+		return nil, huma.Error502BadGateway("cannot read draft")
+	case errors.Is(err, core.ErrNoEdit):
 		out := &AccessOutput{}
 		out.Body.Changes = []core.ConfigChange{}
 		return out, nil
@@ -335,20 +346,19 @@ func (s *Server) setWiFiAccess(_ context.Context, in *SetAccessInput) (*AccessOu
 		return nil, huma.Error409Conflict("a change is already waiting for confirmation")
 	case errors.Is(err, core.ErrDraftNotEmpty):
 		return nil, huma.Error409Conflict("other changes are waiting in the draft: apply or discard them first")
+	case errors.Is(err, core.ErrWritesBlocked):
+		return nil, blockedError()
 	case err != nil:
 		var fe *core.FieldError
 		if errors.As(err, &fe) || errors.Is(err, core.ErrNoWiFi) || errors.Is(err, core.ErrNotImplemented) {
 			return nil, wifiError("changing the Wi-Fi network", err)
 		}
-		return nil, huma.Error500InternalServerError(err.Error())
+		return nil, huma.Error500InternalServerError("could not apply Wi-Fi settings")
 	}
 	out := &AccessOutput{}
-	out.Body.Changes = changes
+	out.Body.Changes = plan.Changes
 	return out, nil
 }
 
 // errDraftUnreadable: the draft could not be read, so it is not known to be empty.
 var errDraftUnreadable = errors.New("the draft could not be read")
-
-// errNothingToApply: the edit asks for what is already so.
-var errNothingToApply = errors.New("nothing to apply")

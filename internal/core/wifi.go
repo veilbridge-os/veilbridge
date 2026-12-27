@@ -215,6 +215,13 @@ type AccessConfig struct {
 	Security string `json:"security,omitempty" enum:"wpa2,wpa2-wpa3,"`
 }
 
+// AccessPlan holds a read-only diff and its deferred writes. A nil plan means
+// there is nothing to write. The coordinator owns both steps under one lock.
+type AccessPlan struct {
+	Changes []ConfigChange
+	Stage   func() error
+}
+
 // WiFiManager is the Wi-Fi half of an adapter. Like every writer it only
 // stages; applying is the transaction's business — except for the access
 // edit, which the API applies at once (D-100).
@@ -224,13 +231,13 @@ type WiFiManager interface {
 	WiFiPassword(network string) (string, error)
 	StageRadio(id string, cfg RadioConfig) ([]ConfigChange, error)
 	StageCountry(code string) ([]ConfigChange, error)
-	StageAccess(network string, cfg AccessConfig) ([]ConfigChange, error)
+	PrepareAccess(network string, cfg AccessConfig) (*AccessPlan, error)
 }
 
 // WiFiGuestManager stages the guest network (#58). Every edit goes through
 // the apply bar and its confirmation window: it changes the network and the
 // firewall, not only who may join (D-100). The guest's password is changed
-// like any network's, by StageAccess.
+// like any network's, by PrepareAccess.
 type WiFiGuestManager interface {
 	StageGuest(cfg GuestConfig) ([]ConfigChange, error)
 	StageGuestEnabled(enabled bool) ([]ConfigChange, error)

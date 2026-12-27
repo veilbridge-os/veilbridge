@@ -252,7 +252,7 @@ func TestStageCountry(t *testing.T) {
 
 func TestStageAccessWritesEveryRadioOfTheNetwork(t *testing.T) {
 	f := newWiFiFixture(t)
-	changes, err := f.m.StageAccess("default_radio1", core.AccessConfig{
+	changes, err := stageAccess(f.m, "default_radio1", core.AccessConfig{
 		SSID: "Дача", Password: "river-lamp-2026", Security: core.WiFiWPA2WPA3,
 	})
 	if err != nil {
@@ -289,7 +289,7 @@ func TestStageAccessRefusals(t *testing.T) {
 		{core.AccessConfig{SSID: "ok", Security: core.WiFiWPA3}, "security"}, // not offered, D-104
 	} {
 		f := newWiFiFixture(t)
-		_, err := f.m.StageAccess("default_radio0", tc.cfg)
+		_, err := stageAccess(f.m, "default_radio0", tc.cfg)
 		var fe *core.FieldError
 		if !errors.As(err, &fe) || fe.Field != tc.field {
 			t.Errorf("%+v: err = %v, want a refusal of %s", tc.cfg, err, tc.field)
@@ -302,7 +302,7 @@ func TestStageAccessRefusals(t *testing.T) {
 
 func TestStageAccessSameValuesIsNoEdit(t *testing.T) {
 	f := newWiFiFixture(t)
-	changes, err := f.m.StageAccess("default_radio0", core.AccessConfig{SSID: "example-net", Password: "old-secret-47", Security: core.WiFiWPA2})
+	changes, err := stageAccess(f.m, "default_radio0", core.AccessConfig{SSID: "example-net", Password: "old-secret-47", Security: core.WiFiWPA2})
 	if err != nil || len(changes) != 0 || len(f.sets()) != 0 {
 		t.Errorf("changes=%v sets=%v err=%v, want nothing", changes, f.sets(), err)
 	}
@@ -323,4 +323,12 @@ func TestWiFiStatusCarriesNoPassword(t *testing.T) {
 	if b := strings.Join([]string{st.Networks[0].SSID, st.Networks[0].ID}, ""); strings.Contains(b, "old-secret") {
 		t.Error("password leaked into the status")
 	}
+}
+
+func stageAccess(m *wifiManager, id string, cfg core.AccessConfig) ([]core.ConfigChange, error) {
+	plan, err := m.PrepareAccess(id, cfg)
+	if err != nil || plan == nil {
+		return nil, err
+	}
+	return plan.Changes, plan.Stage()
 }

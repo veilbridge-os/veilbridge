@@ -616,6 +616,8 @@ func (s *Server) applyConfig(_ context.Context, in *ApplyTxInput) (*ApplyStateOu
 	st, err := s.apply.Apply(timeout)
 	out := &ApplyStateOutput{Body: st}
 	switch {
+	case errors.Is(err, core.ErrWritesBlocked):
+		return nil, blockedError()
 	case err == nil:
 		return out, nil
 	case errors.Is(err, core.ErrApplyInFlight):
@@ -631,6 +633,8 @@ func (s *Server) applyConfig(_ context.Context, in *ApplyTxInput) (*ApplyStateOu
 func (s *Server) confirmApply(_ context.Context, in *ApplyConfirmInput) (*ApplyStateOutput, error) {
 	st, err := s.apply.Confirm(in.Body.Token)
 	switch {
+	case errors.Is(err, core.ErrWritesBlocked):
+		return nil, blockedError()
 	case err == nil:
 		return &ApplyStateOutput{Body: st}, nil
 	case errors.Is(err, core.ErrNoApplyInFlight):
@@ -647,6 +651,8 @@ func (s *Server) confirmApply(_ context.Context, in *ApplyConfirmInput) (*ApplyS
 func (s *Server) revertApply(_ context.Context, _ *struct{}) (*ApplyStateOutput, error) {
 	st, err := s.apply.Revert()
 	switch {
+	case errors.Is(err, core.ErrWritesBlocked):
+		return nil, blockedError()
 	case err == nil:
 		return &ApplyStateOutput{Body: st}, nil
 	case errors.Is(err, core.ErrNoApplyInFlight):
@@ -923,7 +929,7 @@ func stagedOr(what string, changes []core.ConfigChange, err error) (*ChangesOutp
 // network would be left without its firewall half for the next apply.
 func (s *Server) lockedStage(fn func() ([]core.ConfigChange, error)) ([]core.ConfigChange, error) {
 	var changes []core.ConfigChange
-	err := s.apply.Exclusive(func() (err error) {
+	err := s.apply.Stage(func() (err error) {
 		if nw, ok := s.writer(); ok {
 			staged, err := nw.StagedChanges()
 			switch {
@@ -1058,12 +1064,20 @@ func (s *Server) stagedChanges(_ context.Context, _ *struct{}) (*ChangesOutput, 
 	return changesOutput(changes), nil
 }
 
+func blockedError() error { return huma.NewError(http.StatusLocked, "configuration writes blocked") }
+
 func (s *Server) discardStaged(_ context.Context, _ *struct{}) (*struct{}, error) {
 	w, ok := s.writer()
 	if !ok {
 		return nil, huma.Error501NotImplemented("this platform cannot change the uplink")
 	}
-	if err := s.apply.Exclusive(w.DiscardStaged); err != nil && !errors.Is(err, core.ErrNotImplemented) {
+	if err := s.apply.Stage(w.DiscardStaged); err != nil && !errors.Is(err, core.ErrNotImplemented) {
+		if errors.Is(err, core.ErrApplyInFlight) {
+			return nil, huma.Error409Conflict(err.Error())
+		}
+		if errors.Is(err, core.ErrWritesBlocked) {
+			return nil, blockedError()
+		}
 		return nil, huma.Error502BadGateway("discard draft", err)
 	}
 	return nil, nil
@@ -1077,6 +1091,9 @@ func (s *Server) discardStaged(_ context.Context, _ *struct{}) (*struct{}, error
 // `body.<field>`, so a screen places the refusal next to its input without
 // reading the sentence (#28); the sentence stays in `detail` for people.
 func refusal(err error) error {
+	if errors.Is(err, core.ErrWritesBlocked) {
+		return blockedError()
+	}
 	if errors.Is(err, errGuestDraftPending) {
 		return huma.Error409Conflict(err.Error())
 	}

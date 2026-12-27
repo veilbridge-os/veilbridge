@@ -135,6 +135,8 @@ components:
           type: string
         phase:
           type: string
+        reason:
+          type: string
         snapshot_id:
           type: string
         token:
@@ -4177,6 +4179,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Not Implemented
+        "507":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Insufficient Storage
       security:
         - bearerAuth: []
       summary: Change a network's name, password or security — applied at once, without a confirmation window

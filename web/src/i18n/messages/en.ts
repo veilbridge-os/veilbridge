@@ -71,11 +71,21 @@ const en = {
     applying: 'Applying… the panel is not answering yet',
     applyingHint:
       'This happens: the change touched the very link the panel talks over. Waiting for it to come back.',
-    reverted: 'Your changes were undone automatically',
-    revertedHint: 'The panel did not answer in time, so the device restored the previous settings.',
+    reverted: 'Previous settings restored',
+    revertedHint: 'The confirmation period expired.',
     restoreDraft: 'Restore my changes as a draft',
     close: 'Close',
-    revertFailed: 'Could not restore the previous settings',
+    revertFailed: 'Check the device settings',
+    restart:
+      'The service stopped before the change was complete. The device restored the previous settings on restart.',
+    manual: 'You cancelled the change.',
+    applyFailed: 'The change could not be applied.',
+    snapshotMissing: 'The previous settings snapshot is missing or unreadable.',
+    journalFailed: 'The change journal could not be read or saved.',
+    restoreFailed: 'The change was interrupted. Restoring settings or reloading services failed.',
+    uncertain: 'The device could not verify whether the change was saved.',
+    blocked:
+      'Further changes are blocked. Restart the service. If the problem persists, use emergency recovery.',
     revertFailedHint:
       'The device may be unreachable over the network. Connect a computer with a cable and open the panel at its local address — the password has not changed.',
     confirmFailed: 'The confirmation did not reach the device',
@@ -87,7 +97,7 @@ const en = {
     expired: 'Time is up — the device is restoring the previous settings',
     expiredHint:
       'Nobody confirmed the panel was reachable, so the change is being undone. Nothing to press.',
-    acknowledge: 'Understood — continue configuring',
+    refreshState: 'Check status',
     retryConfirm: 'Retry confirmation',
     change: 'change {id}',
     confirmed: 'Change confirmed',
@@ -678,6 +688,8 @@ const en = {
     whoCable: 'You are on a cable — the panel stays open, and it will show who has come back.',
     noUndo:
       'This is not undone automatically: phones that saw the new password refused do not come back when the old one is restored. Take a photo of the password or write it down now.',
+    noSpace:
+      'Wi-Fi settings were not applied. The router is out of space. Free up space on the router and try again.',
     refusedDraft: 'Other changes are waiting in the apply bar: apply or discard them first.',
     refusedBusy: 'A change is waiting for confirmation: confirm or undo it first.',
     bandOn: 'Band on',

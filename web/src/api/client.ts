@@ -2,6 +2,7 @@
 // is generated from api/openapi.yaml — so the frontend never drifts from the
 // backend contract.
 import { ref } from 'vue'
+import { i18n } from '@/i18n'
 import type { components } from './schema'
 
 export type Node = components['schemas']['Node']
@@ -125,6 +126,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     endSession(token)
     throw new ApiError(401, 'Unauthorized')
   }
+  if (resp.status === 423) throw new ApiError(423, i18n.global.t('apply.blocked'))
   if (!resp.ok) {
     let msg = `HTTP ${resp.status}`
     const fields: Record<string, string> = {}

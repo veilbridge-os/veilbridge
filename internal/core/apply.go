@@ -1,9 +1,11 @@
 package core
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -47,9 +49,13 @@ type ConfigApplier interface {
 // confirmed. The payload is not here — it belongs to the adapter, which stores
 // snapshots where they survive a restart.
 type ApplyRecord struct {
-	SnapshotID string    `json:"snapshot_id"`
-	Token      string    `json:"token"`
-	Deadline   time.Time `json:"deadline"`
+	// Outcome replaces the intent atomically. Load returns pending=false for outcomes.
+	Outcome    ApplyPhase `json:"outcome,omitempty"`
+	Reason     string     `json:"reason,omitempty"`
+	Digest     string     `json:"digest,omitempty"`
+	SnapshotID string     `json:"snapshot_id"`
+	Token      string     `json:"token"`
+	Deadline   time.Time  `json:"deadline"`
 }
 
 // ApplyJournal persists the pending transaction. Without it the watchdog only
@@ -59,7 +65,7 @@ type ApplyRecord struct {
 type ApplyJournal interface {
 	Save(ApplyRecord) error
 	Load() (ApplyRecord, bool, error)
-	Clear() error
+	Lock() (unlock func(), err error)
 }
 
 // SnapshotLoader fetches a snapshot the coordinator did not take itself — the
@@ -100,7 +106,8 @@ var (
 
 // ApplyState is a snapshot of the coordinator for the API and the UI.
 type ApplyState struct {
-	Phase ApplyPhase `json:"phase"`
+	Reason string     `json:"reason,omitempty"`
+	Phase  ApplyPhase `json:"phase"`
 	// Token must be echoed back to Confirm. Empty unless awaiting confirm.
 	Token string `json:"token,omitempty"`
 	// Deadline is when the automatic revert fires. omitzero, not omitempty:
@@ -167,6 +174,7 @@ type ApplyCoordinator struct {
 	lastSnapshotID string
 	watchdog       timer
 	lastErr        error
+	reason         string
 }
 
 // WithJournal makes a pending transaction survive a restart of the daemon.
@@ -177,49 +185,62 @@ func (c *ApplyCoordinator) WithJournal(j ApplyJournal) *ApplyCoordinator {
 	return c
 }
 
-// RecoverPending undoes a transaction that was still awaiting confirmation when
-// the daemon stopped, and reports whether anything was rolled back.
-//
-// The rule is deliberately one-sided: an unconfirmed change is reverted even if
-// its deadline had not expired. The daemon disappearing inside the confirmation
-// window is itself evidence that something went wrong, and the operator can
-// always apply again — while the opposite mistake leaves a router running a
-// configuration nobody ever confirmed.
+// ErrNoSpaceBeforeEdit means the safety copy or initial intent did not fit.
+var ErrNoSpaceBeforeEdit = errors.New("insufficient space before applying settings")
+
+// ErrUncertain means a replacement was published but its durability is unknown.
+// Never undo a possibly completed transaction based on an in-memory guess.
+var ErrUncertain = errors.New("apply journal durability unknown")
+
+func (c *ApplyCoordinator) lockJournal() (func(), error) {
+	if c.journal == nil {
+		return func() {}, nil
+	}
+	return c.journal.Lock()
+}
+
+func (c *ApplyCoordinator) blocked(reason string) error {
+	c.stopLocked()
+	c.phase, c.reason = PhaseRevertFailed, reason
+	c.lastErr = fmt.Errorf("%w: %s", ErrWritesBlocked, reason)
+	return c.lastErr
+}
+
+// RecoverPending runs before serving requests. Outcomes survive another restart.
 func (c *ApplyCoordinator) RecoverPending(loader SnapshotLoader) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
 	if c.journal == nil {
 		return false, nil
 	}
-	rec, found, err := c.journal.Load()
+	unlock, err := c.lockJournal()
 	if err != nil {
-		return false, fmt.Errorf("read pending apply: %w", err)
+		return false, c.blocked("journal")
 	}
-	if !found {
+	defer unlock()
+	rec, pending, err := c.journal.Load()
+	if err != nil {
+		return false, c.blocked("journal")
+	}
+	c.stopLocked()
+	c.lastSnapshotID, c.lastErr = rec.SnapshotID, nil
+	if !pending {
+		c.phase, c.reason = PhaseIdle, ""
+		if rec.Outcome != "" {
+			c.phase, c.reason = rec.Outcome, rec.Reason
+		}
 		return false, nil
 	}
-
-	// The recovered transaction has an identity too, even if its snapshot
-	// turns out to be gone - that is exactly the state somebody must be told about.
-	c.lastSnapshotID = rec.SnapshotID
 	snap, err := loader.LoadSnapshot(rec.SnapshotID)
-	if err != nil {
-		c.phase = PhaseRevertFailed
-		c.lastErr = fmt.Errorf("pending apply %s cannot be undone, its snapshot is gone: %w", rec.SnapshotID, err)
-		return false, c.lastErr
+	if err != nil || snap.ID != rec.SnapshotID || (rec.Digest != "" && digest(snap) != rec.Digest) {
+		return false, c.blocked("snapshot")
 	}
-	if err := c.applier.Revert(snap); err != nil {
-		c.phase = PhaseRevertFailed
-		c.lastErr = fmt.Errorf("undo pending apply %s after restart: %w", rec.SnapshotID, err)
-		return false, c.lastErr
-	}
-	if err := c.journal.Clear(); err != nil {
-		return true, fmt.Errorf("pending apply undone but the journal was not cleared: %w", err)
-	}
-	c.phase = PhaseReverted
-	return true, nil
+	c.snapshot = snap
+	err = c.undoLocked("restart")
+	return err == nil, err
 }
+
+func digest(s Snapshot) string { return fmt.Sprintf("%x", sha256.Sum256(s.Payload)) }
 
 // NewApplyCoordinator builds a coordinator around an adapter's applier.
 func NewApplyCoordinator(applier ConfigApplier) *ApplyCoordinator {
@@ -232,219 +253,227 @@ func NewApplyCoordinator(applier ConfigApplier) *ApplyCoordinator {
 	}
 }
 
-// Apply snapshots the current configuration, commits the staged changes and
-// starts the watchdog. The caller is expected to come back with Confirm before
-// timeout; if it does not — because the change cut its own connection — the
-// snapshot is restored automatically.
-//
-// Order matters and is not negotiable: snapshot first. A commit that succeeds
-// with no snapshot behind it is an unrevertable change.
-func (c *ApplyCoordinator) Apply(timeout time.Duration) (ApplyState, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
+// readyLocked also checks disk: a failed startup or another process may own it.
+func (c *ApplyCoordinator) readyLocked() error {
 	if c.phase == PhaseAwaitingConfirm {
-		return c.stateLocked(), ErrApplyInFlight
+		return ErrApplyInFlight
 	}
-
-	snap, err := c.applier.Snapshot()
-	if err != nil {
-		c.phase = PhaseIdle
-		c.lastErr = fmt.Errorf("snapshot before apply: %w", err)
-		return c.stateLocked(), c.lastErr
+	if c.phase == PhaseRevertFailed {
+		return c.lastErr
 	}
-	// From here on the transaction has an identity, whatever happens to it.
-	c.lastSnapshotID = snap.ID
-
-	if err := c.applier.Commit(); err != nil {
-		// Commit failed, so the change may be half-applied: put the snapshot
-		// back right now rather than leaving the device in between.
-		revertErr := c.applier.Revert(snap)
-		c.snapshot = snap
-		if revertErr != nil {
-			c.phase = PhaseRevertFailed
-			c.lastErr = fmt.Errorf("commit failed (%v) and revert failed too: %w", err, revertErr)
-			return c.stateLocked(), c.lastErr
-		}
-		c.phase = PhaseReverted
-		c.lastErr = fmt.Errorf("commit failed, configuration restored: %w", err)
-		return c.stateLocked(), c.lastErr
-	}
-
-	c.phase = PhaseAwaitingConfirm
-	c.token = c.newToken()
-	c.snapshot = snap
-	c.deadline = c.now().Add(timeout)
-	c.window = timeout
-	c.lastErr = nil
-	token := c.token
-
 	if c.journal != nil {
-		rec := ApplyRecord{SnapshotID: snap.ID, Token: token, Deadline: c.deadline}
-		if err := c.journal.Save(rec); err != nil {
-			// The change is already live, so refusing now would be a lie.
-			// Report that the safety net is thinner than advertised instead.
-			c.lastErr = fmt.Errorf("apply is live but not journalled, a restart will not undo it: %w", err)
+		_, pending, err := c.journal.Load()
+		if err != nil || pending {
+			return c.blocked("journal")
 		}
 	}
-	c.watchdog = c.afterFunc(timeout, func() { c.autoRevert(token) })
-
-	return c.stateLocked(), nil
+	return nil
 }
 
-// Confirm fixes the change: the panel is still reachable, so the watchdog is
-// cancelled and the snapshot dropped.
-func (c *ApplyCoordinator) Confirm(token string) (ApplyState, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.phase != PhaseAwaitingConfirm {
-		return c.stateLocked(), ErrNoApplyInFlight
-	}
-	if token != c.token {
-		return c.stateLocked(), ErrWrongToken
-	}
-
-	if c.watchdog != nil {
-		c.watchdog.Stop()
-		c.watchdog = nil
-	}
-	c.phase = PhaseConfirmed
-	c.token = ""
-	c.deadline = time.Time{}
-	c.snapshot = Snapshot{}
-	c.clearJournalLocked()
-	return c.stateLocked(), nil
-}
-
-// ApplyNow stages and commits in one step, with no watchdog. It exists for the
-// one edit a revert cannot fix: the Wi-Fi name and password (D-100) — devices
-// that saw the new password refused do not come back when the old one is put
-// back. stage runs under the coordinator's lock, so no transaction can start
-// between staging and committing and sweep this edit into its snapshot.
-//
-// A snapshot is still taken first: if the commit itself fails, the device is
-// put back rather than left half-written, exactly as Apply does.
-// Stage runs a multi-step staging under the coordinator's lock, refused while
-// a change awaits confirmation. A guest network is ~80 uci calls (#58): an
-// apply landing in the middle would commit the bridge and the access points
-// without the firewall zone that closes the router to them.
+// Stage serializes draft changes with recovery and the emergency command.
 func (c *ApplyCoordinator) Stage(stage func() error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.phase == PhaseAwaitingConfirm {
-		return ErrApplyInFlight
+	unlock, err := c.lockJournal()
+	if err != nil {
+		return c.blocked("journal")
+	}
+	defer unlock()
+	if err := c.readyLocked(); err != nil {
+		return err
 	}
 	return stage()
 }
 
-// Exclusive runs fn under the coordinator's lock and nothing more: dropping
-// the draft must not interleave with a Stage writing it (review of #58: a
-// discard in the middle left half a guest network for the next apply).
-func (c *ApplyCoordinator) Exclusive(fn func() error) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return fn()
+func (c *ApplyCoordinator) Apply(timeout time.Duration) (ApplyState, error) {
+	return c.apply(timeout, nil, nil)
 }
 
-func (c *ApplyCoordinator) ApplyNow(stage func() error) (ApplyState, error) {
+// ApplyNow checks the shared draft before taking responsibility for any edits.
+func (c *ApplyCoordinator) ApplyNow(check, stage func() error) (ApplyState, error) {
+	return c.apply(0, check, stage)
+}
+
+var ErrDraftUnreadable = errors.New("cannot read staged changes")
+
+var ErrWritesBlocked = errors.New("configuration writes blocked")
+
+var ErrNoEdit = errors.New("nothing to apply")
+
+func (c *ApplyCoordinator) apply(timeout time.Duration, check, stage func() error) (ApplyState, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	if c.phase == PhaseAwaitingConfirm {
-		return c.stateLocked(), ErrApplyInFlight
-	}
-	if err := stage(); err != nil {
+	unlock, err := c.lockJournal()
+	if err != nil {
+		err = c.blocked("journal")
 		return c.stateLocked(), err
+	}
+	defer unlock()
+	if err := c.readyLocked(); err != nil {
+		return c.stateLocked(), err
+	}
+	if stage != nil {
+		if raw, ok := c.applier.(interface{ CheckDraftEmpty() error }); ok {
+			if err := raw.CheckDraftEmpty(); err != nil {
+				return c.stateLocked(), err
+			}
+		}
+		if err := check(); err != nil {
+			return c.stateLocked(), err
+		}
 	}
 	snap, err := c.applier.Snapshot()
 	if err != nil {
-		return c.stateLocked(), fmt.Errorf("snapshot before applying: %w", err)
+		if stage != nil && errors.Is(err, syscall.ENOSPC) {
+			return c.stateLocked(), ErrNoSpaceBeforeEdit
+		}
+		return c.stateLocked(), errors.New("cannot save configuration snapshot")
+	}
+	record := ApplyRecord{SnapshotID: snap.ID, Token: c.newToken(), Digest: digest(snap)}
+	if err := c.saveRecordLocked(record, stage != nil); err != nil {
+		if errors.Is(err, ErrUncertain) {
+			err = c.blocked("uncertain")
+		}
+		return c.stateLocked(), err
 	}
 	c.lastSnapshotID = snap.ID
-	if err := c.applier.Commit(); err != nil {
-		if revertErr := c.applier.Revert(snap); revertErr != nil {
-			c.phase = PhaseRevertFailed
-			c.lastErr = fmt.Errorf("commit failed (%v) and revert failed too: %w", err, revertErr)
-			return c.stateLocked(), c.lastErr
+	c.snapshot, c.reason, c.lastErr = snap, "", nil
+	if stage != nil {
+		if err := stage(); err != nil {
+			if undoErr := c.undoLocked("apply_failed"); undoErr != nil {
+				err = undoErr
+			}
+			return c.stateLocked(), err
 		}
-		c.phase = PhaseReverted
-		c.lastErr = fmt.Errorf("commit failed, configuration restored: %w", err)
-		return c.stateLocked(), c.lastErr
 	}
-	// Applied and final. The bar forgets an older outcome: "reverted" from a
-	// previous transaction would otherwise sit above a change that holds.
-	c.phase = PhaseIdle
-	c.lastErr = nil
+	if err := c.applier.Commit(); err != nil {
+		return c.failedApplyLocked()
+	}
+	if stage != nil {
+		if err := c.finishLocked(PhaseIdle, ""); err != nil {
+			if errors.Is(err, ErrUncertain) {
+				err = c.blocked("uncertain")
+				return c.stateLocked(), err
+			}
+			return c.failedApplyLocked()
+		}
+		return c.stateLocked(), nil
+	}
+	// The intent already protects Commit. Only now start the full browser window.
+	record.Deadline = c.now().Add(timeout)
+	if err := c.saveLocked(record); err != nil {
+		return c.failedApplyLocked()
+	}
+	c.phase, c.token = PhaseAwaitingConfirm, record.Token
+	c.window, c.deadline = timeout, record.Deadline
+	token := c.token
+	c.watchdog = c.afterFunc(c.deadline.Sub(c.now()), func() { c.autoRevert(token) })
 	return c.stateLocked(), nil
 }
 
-// Revert restores the snapshot immediately — the "undo" button, used when the
-// human can still see the panel and does not like what happened.
-func (c *ApplyCoordinator) Revert() (ApplyState, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.phase != PhaseAwaitingConfirm {
-		return c.stateLocked(), ErrNoApplyInFlight
+func (c *ApplyCoordinator) failedApplyLocked() (ApplyState, error) {
+	if c.undoLocked("apply_failed") == nil {
+		c.lastErr = errors.New("apply failed, configuration restored")
 	}
+	return c.stateLocked(), c.lastErr
+}
+
+func (c *ApplyCoordinator) saveLocked(rec ApplyRecord) error {
+	return c.saveRecordLocked(rec, false)
+}
+
+func (c *ApplyCoordinator) saveRecordLocked(rec ApplyRecord, beforeImmediateEdit bool) error {
+	if c.journal == nil {
+		return nil
+	}
+	if err := c.journal.Save(rec); err != nil {
+		if errors.Is(err, ErrUncertain) {
+			return ErrUncertain
+		}
+		if beforeImmediateEdit && errors.Is(err, syscall.ENOSPC) {
+			return ErrNoSpaceBeforeEdit
+		}
+		return errors.New("cannot save apply journal")
+	}
+	return nil
+}
+
+func (c *ApplyCoordinator) stopLocked() {
 	if c.watchdog != nil {
 		c.watchdog.Stop()
 		c.watchdog = nil
 	}
-	c.revertLocked()
-	return c.stateLocked(), c.lastErr
+	c.token, c.deadline, c.snapshot = "", time.Time{}, Snapshot{}
 }
+
+func (c *ApplyCoordinator) finishLocked(phase ApplyPhase, reason string) error {
+	if err := c.saveLocked(ApplyRecord{SnapshotID: c.lastSnapshotID, Outcome: phase, Reason: reason}); err != nil {
+		return err
+	}
+	c.stopLocked()
+	c.phase, c.reason, c.lastErr = phase, reason, nil
+	return nil
+}
+
+func (c *ApplyCoordinator) undoLocked(reason string) error {
+	if err := c.applier.Revert(c.snapshot); err != nil {
+		return c.blocked("restore")
+	}
+	if err := c.finishLocked(PhaseReverted, reason); err != nil {
+		return c.blocked("journal")
+	}
+	return nil
+}
+
+// A forced emergency restore can supersede the watchdog while it sleeps.
+func (c *ApplyCoordinator) resolve(token, reason string) (ApplyState, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.phase != PhaseAwaitingConfirm {
+		return c.stateLocked(), ErrNoApplyInFlight
+	}
+	if reason != "manual" && token != c.token {
+		return c.stateLocked(), ErrWrongToken
+	}
+	unlock, err := c.lockJournal()
+	if err == nil {
+		defer unlock()
+		if c.journal != nil {
+			rec, pending, loadErr := c.journal.Load()
+			if loadErr == nil && !pending && rec.SnapshotID == "" {
+				c.stopLocked()
+				c.phase, c.reason, c.lastErr = PhaseIdle, "", nil
+				return c.stateLocked(), ErrNoApplyInFlight
+			}
+			if loadErr != nil || !pending || rec.Token != c.token || rec.SnapshotID != c.lastSnapshotID {
+				err = errors.New("pending operation changed")
+			}
+		}
+	}
+	if err != nil {
+		err = c.blocked("journal")
+	} else if reason == "confirm" {
+		err = c.finishLocked(PhaseConfirmed, "")
+		if errors.Is(err, ErrUncertain) {
+			err = c.blocked("uncertain")
+		}
+	} else {
+		err = c.undoLocked(reason)
+	}
+	return c.stateLocked(), err
+}
+
+func (c *ApplyCoordinator) Confirm(token string) (ApplyState, error) {
+	return c.resolve(token, "confirm")
+}
+func (c *ApplyCoordinator) Revert() (ApplyState, error) { return c.resolve("", "manual") }
+func (c *ApplyCoordinator) autoRevert(token string)     { _, _ = c.resolve(token, "timeout") }
 
 // State reports the current phase for the API and the apply-bar.
 func (c *ApplyCoordinator) State() ApplyState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.stateLocked()
-}
-
-// autoRevert is the watchdog firing. It carries the token of the transaction it
-// was started for, so a timer that fires just as a confirm lands cannot revert
-// the next transaction.
-func (c *ApplyCoordinator) autoRevert(token string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.phase != PhaseAwaitingConfirm || token != c.token {
-		return
-	}
-	c.watchdog = nil
-	c.revertLocked()
-}
-
-func (c *ApplyCoordinator) revertLocked() {
-	snap := c.snapshot
-	err := c.applier.Revert(snap)
-	c.token = ""
-	c.deadline = time.Time{}
-	if err != nil {
-		// Do not pretend this is recoverable: the device is now running a
-		// configuration nobody chose, and someone may have to walk to it.
-		c.phase = PhaseRevertFailed
-		c.lastErr = fmt.Errorf("automatic revert to snapshot %s failed: %w", snap.ID, err)
-		return
-	}
-	c.phase = PhaseReverted
-	c.lastErr = nil
-	c.snapshot = Snapshot{}
-	c.clearJournalLocked()
-}
-
-// clearJournalLocked drops the pending record once a transaction has an
-// outcome. A stale record would make the next startup revert a change that was
-// already confirmed.
-func (c *ApplyCoordinator) clearJournalLocked() {
-	if c.journal == nil {
-		return
-	}
-	if err := c.journal.Clear(); err != nil && c.lastErr == nil {
-		c.lastErr = fmt.Errorf("clear pending-apply journal: %w", err)
-	}
 }
 
 func (c *ApplyCoordinator) stateLocked() ApplyState {
@@ -454,6 +483,7 @@ func (c *ApplyCoordinator) stateLocked() ApplyState {
 	}
 	st := ApplyState{
 		Phase:         c.phase,
+		Reason:        c.reason,
 		Token:         c.token,
 		Deadline:      c.deadline,
 		SnapshotID:    c.lastSnapshotID,

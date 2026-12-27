@@ -321,3 +321,30 @@ func TestAStagedDraftIsDroppedBeforeRestoring(t *testing.T) {
 		t.Errorf("draft not dropped: %v", f.runs)
 	}
 }
+
+func TestRescueDoesNotPromiseImpossibleRollback(t *testing.T) {
+	for _, missing := range []bool{true, false} {
+		f := newEmergencyFixture(t, map[string]string{"network": "current"})
+		id := "uci-20260926T163000Z"
+		if !missing {
+			f.point(t, id, map[string]string{"network": "before"})
+		}
+		f.point(t, "uci-20260926T153000Z", map[string]string{"network": "older"})
+		if err := f.e.journal.Save(core.ApplyRecord{SnapshotID: id, Token: "old", Deadline: f.e.now().Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.e.restore(RestoreOptions{}); !errors.Is(err, ErrChangePending) {
+			t.Fatal("pending operation overwritten")
+		}
+		msg := f.out.String()
+		if strings.Contains(msg, "wait for") || !strings.Contains(msg, "-force") || missing && !strings.Contains(msg, "missing") || !missing && !strings.Contains(msg, "deadline has passed") {
+			t.Fatal("wrong recovery guidance")
+		}
+		if err := f.e.restore(RestoreOptions{Force: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, pending, err := f.e.journal.Load(); err != nil || pending {
+			t.Fatal("force did not clear pending operation")
+		}
+	}
+}

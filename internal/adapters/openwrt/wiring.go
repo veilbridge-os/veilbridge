@@ -47,6 +47,8 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 	s := newSystemManager(v, bus)
 	s.platform = platform
 	n := newNetworkManager(bus)
+	applier := newUCIApplier()
+	n.run = applier.run
 	r := newRoutingManager(store)
 	r.lan = n.lanDevices
 	r.ensure = v.ensureRules
@@ -73,7 +75,7 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 		network:  n,
 		device:   newDeviceManager(n, bus),
 		wifi:     newWiFiManager(n, bus),
-		applier:  newUCIApplier(),
+		applier:  applier,
 		platform: platform,
 		caps:     newSysProbe().Capabilities(),
 	}

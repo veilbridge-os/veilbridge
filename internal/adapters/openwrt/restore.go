@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -90,6 +91,11 @@ func (e *emergency) printf(format string, args ...any) {
 }
 
 func (e *emergency) restore(opts RestoreOptions) error {
+	unlock, err := e.journal.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	points, err := e.points()
 	if err != nil {
 		return err
@@ -100,8 +106,24 @@ func (e *emergency) restore(opts RestoreOptions) error {
 	}
 
 	if rec, pending, err := e.journal.Load(); err != nil {
-		e.printf("warning: %v\n", err)
+		if !opts.Force {
+			return fmt.Errorf("unreadable pending change, use -force for emergency restore")
+		}
+		e.printf("warning: unreadable pending change\n")
 	} else if pending && !opts.Force {
+		snap, loadErr := e.applier.LoadSnapshot(rec.SnapshotID)
+		if loadErr != nil || validateArchive(snap.Payload) != nil || (rec.Digest != "" && fmt.Sprintf("%x", sha256.Sum256(snap.Payload)) != rec.Digest) {
+			e.printf("The pending snapshot is missing, unreadable or damaged. Automatic recovery cannot use it. List other points with -list-restore-points, then use -restore-point <id> -force.\n")
+			return ErrChangePending
+		}
+		if !rec.Deadline.IsZero() && !rec.Deadline.After(e.now()) {
+			e.printf("The confirmation deadline has passed but recovery is unfinished. Restart the panel to retry or use -restore-network -force.\n")
+			return ErrChangePending
+		}
+		if rec.Deadline.IsZero() {
+			e.printf("An unfinished change needs recovery. Use -force to override it.\n")
+			return ErrChangePending
+		}
 		e.printf("A change is waiting for confirmation. The device undoes it by itself at %s\n"+
 			"(in %s) — wait for that, it is the safer way back.\n"+
 			"To restore now anyway: veilbridged -restore-network -force\n",
@@ -175,7 +197,7 @@ func (e *emergency) restore(opts RestoreOptions) error {
 		// The pending transaction would otherwise undo the whole of
 		// /etc/config over the point chosen here, at the next start (D-78).
 		if err := e.journal.Clear(); err != nil {
-			e.printf("warning: %v\n", err)
+			return err
 		} else {
 			e.printf("The change that was waiting for confirmation is dropped; restart the panel: /etc/init.d/veilbridge restart\n")
 		}
@@ -257,7 +279,7 @@ func (e *emergency) points() ([]restorePoint, error) {
 			continue
 		}
 		p := restorePoint{id: id, files: files}
-		if t, err := time.Parse("20060102T150405Z", strings.TrimPrefix(id, "uci-")); err == nil {
+		if t, err := time.Parse("20060102T150405Z", strings.SplitN(strings.TrimPrefix(id, "uci-"), "_", 2)[0]); err == nil {
 			p.taken = t
 		}
 		for _, c := range writtenConfigs {
@@ -318,13 +340,5 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	if mode == 0 {
 		mode = 0o644
 	}
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".vb-restore")
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
+	return (storage{}).replace(path, data, mode)
 }

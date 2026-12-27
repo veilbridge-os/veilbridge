@@ -562,9 +562,9 @@ func (m *wifiManager) StageCountry(code string) ([]core.ConfigChange, error) {
 	return out, nil
 }
 
-// StageAccess stages a network's name, password and security on every radio
+// PrepareAccess plans a network's name, password and security on every radio
 // it is on. The API applies it at once, without a watchdog (D-100).
-func (m *wifiManager) StageAccess(id string, cfg core.AccessConfig) ([]core.ConfigChange, error) {
+func (m *wifiManager) PrepareAccess(id string, cfg core.AccessConfig) (*core.AccessPlan, error) {
 	if err := core.ValidSSID(cfg.SSID); err != nil {
 		return nil, err
 	}
@@ -605,14 +605,11 @@ func (m *wifiManager) StageAccess(id string, cfg core.AccessConfig) ([]core.Conf
 	if enc != "" && enc != first.options["encryption"] {
 		fields = append(fields, field{"encryption", enc})
 	}
+	if len(fields) == 0 {
+		return nil, nil
+	}
 	var out []core.ConfigChange
 	for _, f := range fields {
-		for _, s := range n.sections {
-			if err := m.net.uciSet(ctx, "wireless."+s.id+"."+f.key, f.value); err != nil {
-				_ = m.net.discardConfig(ctx, "wireless")
-				return nil, err
-			}
-		}
 		said := describe("wireless", roleWiFiNet, f.key)
 		from, to := first.options[f.key], f.value
 		if f.key == "encryption" {
@@ -624,7 +621,20 @@ func (m *wifiManager) StageAccess(id string, cfg core.AccessConfig) ([]core.Conf
 			Detail: "wireless." + first.id + "." + f.key, Subject: first.options["ssid"],
 		})
 	}
-	return out, nil
+	return &core.AccessPlan{Changes: out, Stage: func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
+		defer cancel()
+		for _, f := range fields {
+			for _, section := range n.sections {
+				if err := m.net.uciSet(ctx, "wireless."+section.id+"."+f.key, f.value); err != nil {
+					// Even the first failure may have written a delta. The coordinator
+					// restores the entire operation and verifies that the draft is empty.
+					return errors.New("could not stage wireless settings")
+				}
+			}
+		}
+		return nil
+	}}, nil
 }
 
 var _ core.WiFiManager = (*wifiManager)(nil)

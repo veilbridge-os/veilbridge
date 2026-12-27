@@ -1024,6 +1024,7 @@ export interface components {
             deadline?: string;
             error?: string;
             phase: string;
+            reason?: string;
             snapshot_id?: string;
             token?: string;
             /** Format: int64 */
@@ -4554,6 +4555,15 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Insufficient Storage */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };

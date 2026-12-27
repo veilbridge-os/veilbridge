@@ -2,10 +2,15 @@ package openwrt
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
+	"syscall"
 
 	"github.com/veilbridge-os/veilbridge/internal/core"
 )
@@ -20,62 +25,120 @@ import (
 // be worse than none, because startup would either skip a needed revert or
 // revert with a corrupted snapshot id.
 type applyJournal struct {
-	path string
+	path     string
+	storage  storage
+	mu       sync.Mutex
+	lockFile *os.File
 }
 
 func newApplyJournal(path string) *applyJournal { return &applyJournal{path: path} }
 
-func (j *applyJournal) Save(rec core.ApplyRecord) error {
-	if err := os.MkdirAll(filepath.Dir(j.path), 0o700); err != nil {
-		return fmt.Errorf("journal dir: %w", err)
+// A directory lock coordinates the daemon with the standalone rescue command.
+func (j *applyJournal) Lock() (func(), error) {
+	dir := filepath.Dir(j.path)
+	if err := ensureDir(dir); err != nil {
+		return nil, err
 	}
-	data, err := json.Marshal(rec)
+	f, err := os.Open(dir)
 	if err != nil {
-		return fmt.Errorf("encode pending apply: %w", err)
+		return nil, err
 	}
-
-	tmp := j.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("write pending apply: %w", err)
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
 	}
-	// Rename is the atomic step: either the old file or the complete new one.
-	if err := os.Rename(tmp, j.path); err != nil {
-		return fmt.Errorf("commit pending apply: %w", err)
+	// Settle a previous process that died between rename and directory sync.
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return nil, err
 	}
-	return nil
+	j.mu.Lock()
+	j.lockFile = f
+	j.mu.Unlock()
+	return func() {
+		j.mu.Lock()
+		j.lockFile = nil
+		f.Close()
+		j.mu.Unlock()
+	}, nil
 }
 
+// Keep pending records readable by the previous daemon. A completed record
+// deliberately has no top-level snapshot_id: old versions must never undo it.
+type entry struct {
+	core.ApplyRecord
+	Completed string `json:"completed,omitempty"`
+	CRC       string `json:"crc,omitempty"`
+}
+
+func (e entry) checksum() string {
+	e.CRC = ""
+	b, _ := json.Marshal(e)
+	return fmt.Sprintf("%08x", crc32.ChecksumIEEE(b))
+}
+
+func (j *applyJournal) Save(rec core.ApplyRecord) error {
+	if err := ensureDir(filepath.Dir(j.path)); err != nil {
+		return err
+	}
+	e := entry{ApplyRecord: rec}
+	if rec.Outcome != "" {
+		e.Completed, e.SnapshotID = e.SnapshotID, ""
+	}
+	e.CRC = e.checksum()
+	data, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	return j.storage.replace(j.path, data, 0600)
+}
+
+var snapshotName = regexp.MustCompile(`^uci-[0-9]{8}T[0-9]{6}Z(_[0-9]{10})?$`)
+var badJournal = errors.New("invalid apply journal")
+
 func (j *applyJournal) Load() (core.ApplyRecord, bool, error) {
+	var zero core.ApplyRecord
 	data, err := os.ReadFile(j.path)
 	if os.IsNotExist(err) {
-		return core.ApplyRecord{}, false, nil
+		if _, statErr := os.Lstat(j.path); os.IsNotExist(statErr) {
+			return zero, false, nil
+		}
 	}
 	if err != nil {
-		return core.ApplyRecord{}, false, fmt.Errorf("read pending apply: %w", err)
+		return zero, false, errors.New("unreadable apply journal")
 	}
-
-	var rec core.ApplyRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
-		// A corrupted journal must not be silently ignored: it means a
-		// transaction may be live with nothing watching it.
-		return core.ApplyRecord{}, false, fmt.Errorf("pending apply file %s is unreadable: %w", j.path, err)
+	var e entry
+	if json.Unmarshal(data, &e) != nil {
+		return zero, false, badJournal
 	}
-	if rec.SnapshotID == "" {
-		return core.ApplyRecord{}, false, fmt.Errorf("pending apply file %s names no snapshot", j.path)
+	if e.CRC == "" {
+		// Original records had a token and a deadline, and no completion state.
+		if e.Token == "" || e.Deadline.IsZero() || e.Digest != "" || e.Outcome != "" || e.Completed != "" || e.Reason != "" {
+			return zero, false, badJournal
+		}
+	} else if e.CRC != e.checksum() {
+		return zero, false, badJournal
 	}
-	return rec, true, nil
+	if e.Outcome != "" {
+		if !snapshotName.MatchString(e.Completed) || e.SnapshotID != "" || (e.Outcome != core.PhaseIdle && e.Outcome != core.PhaseConfirmed && e.Outcome != core.PhaseReverted) {
+			return zero, false, badJournal
+		}
+		e.SnapshotID = e.Completed
+		return e.ApplyRecord, false, nil
+	}
+	if !snapshotName.MatchString(e.SnapshotID) || e.Token == "" || e.Completed != "" {
+		return zero, false, badJournal
+	}
+	return e.ApplyRecord, true, nil
 }
 
 func (j *applyJournal) Clear() error {
 	if err := os.Remove(j.path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("clear pending apply: %w", err)
+		return err
 	}
-	return nil
+	return j.storage.sync(filepath.Dir(j.path))
 }
 
-// LoadSnapshot reads back a snapshot written by Snapshot(). It is what makes
-// recovery after a restart possible: the payload lives on disk, not in the
-// memory of a process that may be gone.
 func (u *uciApplier) LoadSnapshot(id string) (core.Snapshot, error) {
 	// The id comes from a file written earlier, so treat it as untrusted
 	// input before it becomes a path.

@@ -313,7 +313,6 @@ type fakeJournal struct {
 	rec     ApplyRecord
 	present bool
 	saves   int
-	clears  int
 
 	saveErr error
 	loadErr error
@@ -324,7 +323,7 @@ func (j *fakeJournal) Save(r ApplyRecord) error {
 	if j.saveErr != nil {
 		return j.saveErr
 	}
-	j.rec, j.present = r, true
+	j.rec, j.present = r, r.Outcome == ""
 	return nil
 }
 
@@ -335,11 +334,7 @@ func (j *fakeJournal) Load() (ApplyRecord, bool, error) {
 	return j.rec, j.present, nil
 }
 
-func (j *fakeJournal) Clear() error {
-	j.clears++
-	j.present = false
-	return nil
-}
+func (j *fakeJournal) Lock() (func(), error) { return func() {}, nil }
 
 // fakeLoader returns the snapshot a previous process took.
 type fakeLoader struct {
@@ -364,7 +359,7 @@ func TestPendingApplyIsJournalledAndClearedOnConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if j.saves != 1 || !j.present || j.rec.SnapshotID != "snap-1" {
+	if j.saves != 2 || !j.present || j.rec.SnapshotID != "snap-1" {
 		t.Fatalf("pending apply not journalled: %+v", j)
 	}
 	if _, err := c.Confirm(st.Token); err != nil {
@@ -438,23 +433,12 @@ func TestRecoverPendingReportsAMissingSnapshot(t *testing.T) {
 	}
 }
 
-// If the journal cannot be written the change is already live, so the honest
-// answer is "applied, but the safety net is thinner than advertised".
-func TestApplyReportsAnUnjournalledTransaction(t *testing.T) {
+func TestApplyRefusesAnUnjournalledTransaction(t *testing.T) {
 	f := &fakeApplier{}
-	j := &fakeJournal{saveErr: errors.New("read-only filesystem")}
 	c, _ := newTestCoordinator(f)
-	c.WithJournal(j)
-
-	st, err := c.Apply(time.Minute)
-	if err != nil {
-		t.Fatalf("apply: %v", err)
-	}
-	if st.Phase != PhaseAwaitingConfirm {
-		t.Fatalf("phase = %q, want the change to be live", st.Phase)
-	}
-	if st.Err == "" {
-		t.Fatal("a transaction that cannot survive a restart was reported as fully safe")
+	c.WithJournal(&fakeJournal{saveErr: errors.New("full")})
+	if st, err := c.Apply(time.Minute); err == nil || st.Phase != PhaseIdle || f.commits != 0 {
+		t.Fatal("commit without intent")
 	}
 }
 
@@ -610,5 +594,105 @@ func TestStageRefusedWhileAChangeAwaitsConfirmation(t *testing.T) {
 	ran := false
 	if err := c.Stage(func() error { ran = true; return nil }); !errors.Is(err, ErrApplyInFlight) || ran {
 		t.Errorf("err = %v ran = %v", err, ran)
+	}
+}
+
+func TestImmediateStageAndNoEdit(t *testing.T) {
+	for _, fail := range []error{ErrNoEdit, errors.New("partial"), nil} {
+		f := &fakeApplier{}
+		c, timers := newTestCoordinator(f)
+		j := &fakeJournal{}
+		c.WithJournal(j)
+		_, err := c.ApplyNow(func() error {
+			if fail == ErrNoEdit {
+				return fail
+			}
+			return nil
+		}, func() error {
+			if !j.present || f.snapshots != 1 {
+				t.Fatal("unprotected stage")
+			}
+			return fail
+		})
+		if fail == ErrNoEdit && (f.snapshots != 0 || j.saves != 0) {
+			t.Fatal("empty edit mutated history")
+		}
+		if !errors.Is(err, fail) || j.present || len(*timers) > 0 || (f.reverts == 1) != (fail != nil && fail != ErrNoEdit) || (f.commits == 1) != (fail == nil) {
+			t.Fatal("unsafe immediate result")
+		}
+	}
+}
+
+func TestConfirmCompetesWithTimeout(t *testing.T) {
+	for range 40 {
+		f := &fakeApplier{}
+		c, timers := newTestCoordinator(f)
+		j := &fakeJournal{}
+		c.WithJournal(j)
+		st, err := c.Apply(time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { last(timers).fn(); close(done) }()
+		_, err = c.Confirm(st.Token)
+		<-done
+		if j.present || j.rec.Outcome != c.State().Phase || (err == nil) != (f.reverts == 0) || (err != nil && !errors.Is(err, ErrNoApplyInFlight)) {
+			t.Fatal("two resolutions")
+		}
+	}
+}
+
+type slowCommit struct {
+	*fakeApplier
+	advance func()
+}
+
+func (f slowCommit) Commit() error { f.advance(); return f.fakeApplier.Commit() }
+
+func TestWindowStartsAfterCommit(t *testing.T) {
+	f := &fakeApplier{}
+	now := time.Unix(100, 0)
+	c, timers := newTestCoordinator(f)
+	c.now = func() time.Time { return now }
+	c.applier = slowCommit{f, func() { now = now.Add(time.Hour) }}
+	j := &fakeJournal{}
+	c.WithJournal(j)
+	st, err := c.Apply(DefaultApplyWindow)
+	if err != nil || len(*timers) != 1 || st.Deadline.Sub(now) != DefaultApplyWindow || !j.rec.Deadline.Equal(st.Deadline) {
+		t.Fatal("commit consumed confirmation time")
+	}
+}
+
+func TestImmediatePlanKeepsLockThroughStage(t *testing.T) {
+	f := &fakeApplier{}
+	c, _ := newTestCoordinator(f)
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	_, err := c.ApplyNow(func() error {
+		go func() {
+			close(started)
+			done <- c.Stage(func() error {
+				if f.commits != 1 {
+					return errors.New("interleaved edit")
+				}
+				return nil
+			})
+		}()
+		<-started
+		if c.mu.TryLock() {
+			c.mu.Unlock()
+			t.Fatal("unlocked during planning")
+		}
+		return nil
+	}, func() error {
+		if c.mu.TryLock() {
+			c.mu.Unlock()
+			t.Fatal("unlocked during write")
+		}
+		return nil
+	})
+	if err != nil || <-done != nil {
+		t.Fatal("concurrent draft crossed an immediate edit")
 	}
 }

@@ -219,6 +219,10 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- **An interrupted change no longer leaves unconfirmed settings behind.** If
+  the panel stops or the router reboots before a change is confirmed, the
+  previous settings come back and the panel says why. If there is no room to
+  save a restore point, the change is refused and nothing is touched.
 - A PPPoE or Wi-Fi password could be read in the error text when writing that
   very setting failed. Failed commands no longer name passwords, in answers or
   in the log.

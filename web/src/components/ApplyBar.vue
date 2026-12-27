@@ -10,6 +10,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError, api, type ConfigChange } from '@/api/client'
+import { dismissRollback, lastDismissed, showResult } from '@/lib/applyNotice'
 import { deviceSeconds, useDuration } from '@/lib/duration'
 import { parseWords, scheduleWords } from '@/lib/schedule'
 import { bandWord, countryName, securityWord } from '@/lib/wifi'
@@ -262,14 +263,37 @@ const unreachable = computed(
 // the draft was on the device, the bar showed "your changes were undone", and
 // there was no button to apply anything ever again. The notice stays until
 // the operator closes it, and then the draft is offered again.
-const dismissed = ref('')
-const finished = computed(
-  () =>
-    (phase.value === 'reverted' || phase.value === 'revert_failed') &&
-    (applyState.value?.snapshot_id ?? '') !== dismissed.value,
+const dismissed = ref(lastDismissed())
+const notice = computed(() => {
+  switch (applyState.value?.reason) {
+    case 'restart':
+      return t('apply.restart')
+    case 'manual':
+      return t('apply.manual')
+    case 'apply_failed':
+      return t('apply.applyFailed')
+    case 'snapshot':
+      return t('apply.snapshotMissing')
+    case 'journal':
+      return t('apply.journalFailed')
+    case 'restore':
+      return t('apply.restoreFailed')
+    case 'uncertain':
+      return t('apply.uncertain')
+    default:
+      return phase.value === 'reverted' ? t('apply.revertedHint') : t('apply.revertFailedHint')
+  }
+})
+const finished = computed(() =>
+  showResult(phase.value, applyState.value?.snapshot_id, dismissed.value),
 )
 const draft = computed(() =>
-  !applying.value && phase.value !== 'awaiting_confirm' && !finished.value ? staged.value : [],
+  !applying.value &&
+  phase.value !== 'awaiting_confirm' &&
+  !finished.value &&
+  phase.value !== 'revert_failed'
+    ? staged.value
+    : [],
 )
 const dangerous = computed(() => draft.value.some((c) => c.dangerous))
 const showTech = ref(false)
@@ -292,8 +316,7 @@ async function applyDraft() {
   try {
     await api.applyConfig()
   } catch (e) {
-    // 409 is the one answer that really means "nothing was started".
-    if (e instanceof ApiError && e.status === 409) {
+    if (e instanceof ApiError) {
       applying.value = false
       applyError.value = e.message
     }
@@ -339,10 +362,8 @@ async function revertNow() {
 }
 
 function dismiss() {
-  // Closing the notice is remembered per transaction, so it does not come
-  // straight back on the next poll \u2014 and so a later revert is never hidden by
-  // an earlier dismissal.
   dismissed.value = applyState.value?.snapshot_id ?? ''
+  dismissRollback(dismissed.value)
   void refreshApply()
 }
 </script>
@@ -453,7 +474,7 @@ function dismiss() {
     <template v-else-if="phase === 'reverted' && finished">
       <div class="vb-applybar__body" role="alert">
         <strong>{{ t('apply.reverted') }}</strong>
-        <p>{{ t('apply.revertedHint') }}</p>
+        <p>{{ notice }}</p>
         <code v-if="applyState?.snapshot_id" class="vb-applybar__id">
           {{ t('apply.change', { id: applyState.snapshot_id }) }}
         </code>
@@ -468,17 +489,11 @@ function dismiss() {
     <template v-else-if="phase === 'revert_failed' && finished">
       <div class="vb-applybar__body" role="alert">
         <strong>{{ t('apply.revertFailed') }}</strong>
-        <p>{{ t('apply.revertFailedHint') }}</p>
-        <code v-if="applyState?.error" class="vb-applybar__id">{{ applyState.error }}</code>
+        <p>{{ notice }}</p>
+        <p v-if="applyState?.reason">{{ t('apply.blocked') }}</p>
       </div>
-      <!-- The state may not be hidden, and the operator may not be trapped in
-           it either. Observed on the stand: with the revert broken on purpose,
-           the bar had no buttons at all \u2014 so a panel that was perfectly
-           reachable could never apply anything again until the daemon was
-           restarted. Acknowledging is a deliberate act and is remembered per
-           transaction, so the next failed revert speaks up again. -->
       <div class="vb-applybar__actions">
-        <el-button @click="dismiss">{{ t('apply.acknowledge') }}</el-button>
+        <el-button @click="refreshApply">{{ t('apply.refreshState') }}</el-button>
       </div>
     </template>
   </div>
