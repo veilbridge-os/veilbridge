@@ -14,7 +14,10 @@ export interface paths {
         /** State of the apply transaction */
         get: operations["applyState"];
         put?: never;
-        /** Apply staged configuration with an automatic revert */
+        /**
+         * Apply staged configuration with an automatic revert
+         * @description Send draft_version from the displayed GET /apply/changes result. A changed draft returns 409 with the latest draft for review. Legacy clients and already open old tabs that omit draft_version apply the current draft without protection against stale reviews. The check covers writers sharing the apply lock, not independent external writes.
+         */
         post: operations["applyConfig"];
         delete?: never;
         options?: never;
@@ -33,7 +36,10 @@ export interface paths {
         get: operations["stagedChanges"];
         put?: never;
         post?: never;
-        /** Throw away the staged draft without touching the device */
+        /**
+         * Throw away the staged draft without touching the device
+         * @description Send draft_version from the displayed GET /apply/changes result. A changed draft returns 409 with the latest draft for review. Legacy clients and already open old tabs that omit draft_version discard the current draft without protection against stale reviews. Only writers sharing the apply lock are covered.
+         */
         delete: operations["discardStaged"];
         options?: never;
         head?: never;
@@ -1037,6 +1043,8 @@ export interface components {
              * @example /api/v1/schemas/ApplyTxInputBody.json
              */
             readonly $schema?: string;
+            /** @description Opaque version from GET /apply/changes. Omit only for legacy, unguarded apply. */
+            draft_version?: string;
             /**
              * Format: int64
              * @description Confirmation window in seconds; 0 uses the server default
@@ -1047,16 +1055,6 @@ export interface components {
             available: boolean;
             detail?: string;
             reason?: string;
-        };
-        ChangesOutputBody: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example /api/v1/schemas/ChangesOutputBody.json
-             */
-            readonly $schema?: string;
-            changes: components["schemas"]["ConfigChange"][] | null;
-            dangerous: boolean;
         };
         ConfigChange: {
             dangerous: boolean;
@@ -1172,6 +1170,56 @@ export interface components {
             readonly $schema?: string;
             output: string;
             target: string;
+        };
+        DiscardInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/DiscardInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description Opaque version from GET /apply/changes. Omit only for legacy, unguarded discard. */
+            draft_version?: string;
+        };
+        DraftConflict: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/DraftConflict.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description A human-readable explanation specific to this occurrence of the problem.
+             * @example Property foo is required but is missing.
+             */
+            detail?: string;
+            draft?: components["schemas"]["ReviewedDraft"];
+            /** @description Optional list of individual error details */
+            errors?: components["schemas"]["ErrorDetail"][] | null;
+            /**
+             * Format: uri
+             * @description A URI reference that identifies the specific occurrence of the problem.
+             * @example https://example.com/error-log/abc123
+             */
+            instance?: string;
+            /**
+             * Format: int64
+             * @description HTTP status code
+             * @example 400
+             */
+            status?: number;
+            /**
+             * @description A short, human-readable summary of the problem type. This value should not change between occurrences of the error.
+             * @example Bad Request
+             */
+            title?: string;
+            /**
+             * Format: uri
+             * @description A URI reference to human-readable documentation for the error.
+             * @default about:blank
+             * @example https://example.com/errors/example
+             */
+            type: string;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -1565,6 +1613,18 @@ export interface components {
             mac: string;
             name?: string;
         };
+        ReviewedDraft: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/ReviewedDraft.json
+             */
+            readonly $schema?: string;
+            changes: components["schemas"]["ConfigChange"][] | null;
+            dangerous: boolean;
+            /** @description Opaque version of the complete draft, including masked values. Review again after the daemon restarts. */
+            draft_version: string;
+        };
         RouteInterface: {
             ipv4: string[] | null;
             name: string;
@@ -1737,6 +1797,22 @@ export interface components {
              */
             readonly $schema?: string;
             enabled: boolean;
+        };
+        StagedDraft: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/StagedDraft.json
+             */
+            readonly $schema?: string;
+            changes: components["schemas"]["ConfigChange"][] | null;
+            dangerous: boolean;
+            /** @description True only if the unredacted draft was proven empty before this save. */
+            previous_empty: boolean;
+            /** @description Complete draft version immediately before this save. */
+            previous_version?: string;
+            /** @description Complete draft version immediately after this save. If either version is missing, require review. */
+            saved_version?: string;
         };
         StaticRoute: {
             active: boolean;
@@ -2009,6 +2085,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApplyState"];
                 };
             };
+            /** @description Draft changed or another apply is pending */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DraftConflict"];
+                };
+            };
             /** @description Error */
             default: {
                 headers: {
@@ -2035,7 +2120,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["ReviewedDraft"];
                 };
             };
             /** @description Error */
@@ -2056,7 +2141,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DiscardInputBody"];
+            };
+        };
         responses: {
             /** @description No Content */
             204: {
@@ -2064,6 +2153,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Draft changed or another apply is pending */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DraftConflict"];
+                };
             };
             /** @description Error */
             default: {
@@ -2403,7 +2501,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */
@@ -2509,7 +2607,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */
@@ -2577,7 +2675,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */
@@ -2803,7 +2901,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -2835,7 +2933,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -2868,7 +2966,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -2900,7 +2998,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -2936,7 +3034,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -3090,7 +3188,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */
@@ -3186,7 +3284,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -3219,7 +3317,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -3251,7 +3349,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -3313,7 +3411,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -3345,7 +3443,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -3443,7 +3541,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Error */
@@ -4167,7 +4265,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */
@@ -4245,7 +4343,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */
@@ -4332,7 +4430,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */
@@ -4415,7 +4513,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */
@@ -4654,7 +4752,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChangesOutputBody"];
+                    "application/json": components["schemas"]["StagedDraft"];
                 };
             };
             /** @description Bad Request */

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 
@@ -162,22 +161,7 @@ func (s *Server) stageGuest(what string, fn func(core.WiFiGuestManager) ([]core.
 	if !ok {
 		return nil, huma.Error501NotImplemented("this platform cannot make a guest network")
 	}
-	var changes []core.ConfigChange
-	err := s.apply.Stage(func() error {
-		if nw, ok := s.writer(); ok {
-			// A draft that cannot be read is not an empty one.
-			staged, err := nw.StagedChanges()
-			if err != nil {
-				return fmt.Errorf("%w: %w", errDraftUnreadable, err)
-			}
-			if len(staged) > 0 {
-				return core.ErrDraftNotEmpty
-			}
-		}
-		var err error
-		changes, err = fn(g)
-		return err
-	})
+	changes, err := s.stageDraft(true, func() ([]core.ConfigChange, error) { return fn(g) })
 	switch {
 	case errors.Is(err, core.ErrApplyInFlight):
 		return nil, huma.Error409Conflict("a change is already waiting for confirmation")
@@ -195,7 +179,7 @@ func (s *Server) stageGuest(what string, fn func(core.WiFiGuestManager) ([]core.
 	case err != nil:
 		return nil, wifiError(what, err)
 	}
-	return changesOutput(changes), nil
+	return changes, nil
 }
 
 func (s *Server) stageWiFiGuest(_ context.Context, in *StageGuestInput) (*ChangesOutput, error) {
@@ -287,7 +271,7 @@ func (s *Server) stageWiFiRadio(_ context.Context, in *StageRadioInput) (*Change
 	if err != nil {
 		return nil, wifiError("staging a radio", err)
 	}
-	return changesOutput(changes), nil
+	return changes, nil
 }
 
 func (s *Server) stageWiFiCountry(_ context.Context, in *StageCountryInput) (*ChangesOutput, error) {
@@ -302,7 +286,7 @@ func (s *Server) stageWiFiCountry(_ context.Context, in *StageCountryInput) (*Ch
 	if err != nil {
 		return nil, wifiError("staging the Wi-Fi country", err)
 	}
-	return changesOutput(changes), nil
+	return changes, nil
 }
 
 func (s *Server) setWiFiAccess(_ context.Context, in *SetAccessInput) (*AccessOutput, error) {

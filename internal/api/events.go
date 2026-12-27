@@ -87,7 +87,7 @@ func (s *Server) streamEvents(ctx context.Context, _ *struct{}, send sse.Sender)
 	// First frames are sent immediately: an EventSource that says nothing for
 	// three seconds is indistinguishable from one that failed to connect.
 	s.sendSystem(send)
-	lastApply := s.apply.State()
+	lastApply, lastRevision := s.apply.StateWithRevision()
 	_ = send(sse.Message{Data: ApplyEvent{State: lastApply}})
 
 	t := time.NewTicker(systemTick)
@@ -103,7 +103,8 @@ func (s *Server) streamEvents(ctx context.Context, _ *struct{}, send sse.Sender)
 		case <-ctx.Done():
 			return
 		case <-applyTick.C:
-			if st := s.apply.State(); st != lastApply {
+			if st, revision := s.apply.StateWithRevision(); st != lastApply || revision != lastRevision {
+				lastRevision = revision
 				lastApply = st
 				if err := send(sse.Message{Data: ApplyEvent{State: st}}); err != nil {
 					return

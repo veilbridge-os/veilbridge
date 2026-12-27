@@ -11,15 +11,16 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError, api, type ConfigChange } from '@/api/client'
 import { dismissRollback, lastDismissed, showResult } from '@/lib/applyNotice'
+import { rendered } from '@/lib/draftReview'
 import { deviceSeconds, useDuration } from '@/lib/duration'
 import { parseWords, scheduleWords } from '@/lib/schedule'
 import { bandWord, countryName, securityWord } from '@/lib/wifi'
 import { deviceNames } from '@/stores/deviceNames'
-import { refreshApply, refreshStaged, useLive } from '@/stores/live'
+import { acknowledgeDraft, refreshApply, refreshStaged, submitDraft, useLive } from '@/stores/live'
 
 const { t, te, locale } = useI18n()
 const { fmtDuration } = useDuration()
-const { applyState, reachable, staged } = useLive()
+const { applyState, reachable, staged, review, draftPending } = useLive()
 
 /** labelOf translates a staged change into the language of the interface.
  *
@@ -206,8 +207,9 @@ const phase = computed(() => applyState.value?.phase ?? 'idle')
 // Once the daemon answers again, the local "applying" flag must give way to
 // whatever actually happened.
 watch(
-  () => [phase.value, reachable.value] as const,
-  ([p, ok]) => {
+  () => [applyState.value, reachable.value] as const,
+  ([state, ok]) => {
+    const p = state?.phase ?? 'idle'
     if (applying.value && (p !== 'idle' || ok)) applying.value = false
     if (p === 'confirmed' || p === 'idle') confirmFailed.value = false
   },
@@ -287,51 +289,60 @@ const notice = computed(() => {
 const finished = computed(() =>
   showResult(phase.value, applyState.value?.snapshot_id, dismissed.value),
 )
-const draft = computed(() =>
-  !applying.value &&
-  phase.value !== 'awaiting_confirm' &&
-  !finished.value &&
-  phase.value !== 'revert_failed'
-    ? staged.value
-    : [],
+const draft = staged
+const showDraft = computed(
+  () =>
+    !applying.value &&
+    phase.value !== 'awaiting_confirm' &&
+    !finished.value &&
+    !(review.value.saving && review.value.changed) &&
+    (draft.value.length > 0 || review.value.failed),
 )
 const dangerous = computed(() => draft.value.some((c) => c.dangerous))
 const showTech = ref(false)
 const applyError = ref('')
+// A response can arrive after this version has disappeared and returned.
+let operation = 0
+function clearError() {
+  applyError.value = ''
+  return ++operation
+}
+watch([() => review.value.version, phase], clearError, { flush: 'sync' })
 
 const visible = computed(
-  () =>
-    applying.value ||
-    draft.value.length > 0 ||
-    finished.value ||
-    phase.value === 'awaiting_confirm',
+  () => applying.value || showDraft.value || finished.value || phase.value === 'awaiting_confirm',
 )
 
+// Read the version from the actual rendered button, never from a fresh
+// network read on click. A replacement draft gets a different DOM node.
+function acknowledge(event: MouseEvent) {
+  acknowledgeDraft(rendered(event))
+}
 /** applyDraft commits the draft. A failure here means "unknown", not "it did
  * not happen": the change under test can cut the link carrying the reply, and
  * that is the expected case rather than the exception. */
-async function applyDraft() {
-  applyError.value = ''
+async function applyDraft(event: MouseEvent) {
+  const version = rendered(event)
+  if (!version || !showDraft.value || draftPending.value) return
+  const attempt = clearError()
   applying.value = true
   try {
-    await api.applyConfig()
+    if (!(await submitDraft(version, 'apply'))) applying.value = false
   } catch (e) {
     if (e instanceof ApiError) {
       applying.value = false
-      applyError.value = e.message
+      if (attempt === operation) applyError.value = e.message
     }
   }
-  await refreshApply()
 }
 
-async function discardDraft() {
-  applyError.value = ''
+async function discardDraft(event: MouseEvent) {
+  const attempt = clearError()
   try {
-    await api.discardStaged()
+    await submitDraft(rendered(event), 'discard')
   } catch (e) {
-    applyError.value = e instanceof Error ? e.message : String(e)
+    if (attempt === operation) applyError.value = e instanceof Error ? e.message : String(e)
   }
-  await refreshStaged()
 }
 
 async function confirm() {
@@ -379,15 +390,17 @@ function dismiss() {
     <!-- 0. A draft sits on the device and nothing is live yet. This is where
          the operator reads what they are about to do, so it speaks the
          panel's words and keeps configuration keys under a disclosure. -->
-    <template v-if="draft.length">
+    <template v-if="showDraft">
       <div class="vb-applybar__body">
         <div class="vb-applybar__head">
-          <strong>{{ t('apply.willChange') }}</strong>
+          <strong v-if="draft.length">{{ t('apply.willChange') }}</strong>
           <el-tag v-if="dangerous" type="warning" size="small" effect="light">
             {{ t('apply.mayCutAccess') }}
           </el-tag>
         </div>
-        <dl class="vb-applybar__diff">
+        <p v-if="review.failed" role="alert">{{ t('apply.unreadable') }}</p>
+        <p v-else-if="review.changed && draft.length" role="alert">{{ t('apply.changed') }}</p>
+        <dl v-if="draft.length" class="vb-applybar__diff">
           <template v-for="c in draft" :key="c.detail || c.label">
             <!-- subject: WHICH of several entries a field belongs to. Without
                  it, switching off the rule that keeps the panel reachable
@@ -403,7 +416,7 @@ function dismiss() {
             </dd>
           </template>
         </dl>
-        <el-button link size="small" class="vb-applybar__techtoggle" @click="showTech = !showTech">
+        <el-button v-if="draft.length" link size="small" class="vb-applybar__techtoggle" @click="showTech = !showTech">
           {{ showTech ? t('apply.hideTechnical') : t('apply.showTechnical') }}
         </el-button>
         <dl v-if="showTech" class="vb-applybar__tech">
@@ -416,8 +429,32 @@ function dismiss() {
         <p v-if="applyError" class="vb-applybar__err">{{ applyError }}</p>
       </div>
       <div class="vb-applybar__actions">
-        <el-button type="primary" @click="applyDraft">{{ t('apply.applyNow') }}</el-button>
-        <el-button @click="discardDraft">{{ t('apply.discard') }}</el-button>
+        <el-button v-if="review.failed" @click="refreshStaged">{{ t('apply.refreshState') }}</el-button>
+        <el-button
+          v-else-if="review.changed"
+          :key="'review' + review.version"
+          :data-version="review.version"
+          @click="acknowledge"
+        >
+          {{ t('apply.reviewed') }}
+        </el-button>
+        <el-button
+          v-else
+          :key="'apply' + review.version"
+          :data-version="review.version"
+          type="primary"
+          :disabled="draftPending"
+          @click="applyDraft"
+        >
+          {{ t('apply.applyNow') }}
+        </el-button>
+        <el-button
+          v-if="draft.length && !review.failed && !review.changed"
+          :key="'discard' + review.version"
+          :data-version="review.version"
+          :disabled="draftPending"
+          @click="discardDraft"
+        >{{ t('apply.discard') }}</el-button>
       </div>
     </template>
 

@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -1119,5 +1120,28 @@ func TestARemovedReservationIsNamedNotTyped(t *testing.T) {
 	// the one moment the operator is about to delete something.
 	if row.Label != "Reserved address" {
 		t.Errorf("row is labelled %q, want %q", row.Label, "Reserved address")
+	}
+}
+
+func TestReviewReadsRawDeltaBeforeMasking(t *testing.T) {
+	m, r := writerWith(map[string]string{})
+	for range 2 {
+		value := rand.Text()
+		r.values["network.wan.password"] = value
+		sawRaw := false
+		rows, err := m.ReadDraft(func(raw []byte) bool { sawRaw = strings.Contains(string(raw), value); return true })
+		if err != nil || !sawRaw || len(rows) != 1 || rows[0].To != "••••" {
+			t.Fatal("expected raw version input and masked display")
+		}
+	}
+	r.calls = nil
+	if _, err := m.ReadDraft(func([]byte) bool { return false }); err != nil || len(r.calls) != 1 {
+		t.Fatal("matching review should read only the delta")
+	}
+	for _, fail := range []string{"changes", "-c", "show network"} {
+		r.failOn = fail
+		if _, err := m.ReadDraft(func([]byte) bool { return true }); err == nil {
+			t.Fatal("incomplete review was accepted")
+		}
 	}
 }

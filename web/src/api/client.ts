@@ -3,6 +3,7 @@
 // backend contract.
 import { ref } from 'vue'
 import { i18n } from '@/i18n'
+import { receipts } from '@/stores/draft'
 import type { components } from './schema'
 
 export type Node = components['schemas']['Node']
@@ -57,11 +58,8 @@ export type RadioConfig = components['schemas']['RadioConfig']
 export type AccessConfig = components['schemas']['AccessConfig']
 export type GuestConfig = components['schemas']['GuestConfig']
 
-/** What the device will change if the draft is applied, described in the
- * panel's own words rather than in configuration keys (M3.1a). */
-export interface StagedChanges {
-  changes: ConfigChange[]
-  dangerous: boolean
+function stage(method: string, path: string, body?: unknown) {
+  return receipts.save(() => request<components['schemas']['StagedDraft']>(method, path, body))
 }
 
 const TOKEN_KEY = 'veilbridge.token'
@@ -99,6 +97,7 @@ export function isAuthed(): boolean {
 
 export class ApiError extends Error {
   status: number
+  draftConflict = false
   /** Refusals the server tied to one field of the request body, keyed by the
    * field's JSON name (`address`, `netmask`, `dns`…). Screens place an error
    * by this, never by the wording of the sentence (#28). */
@@ -128,6 +127,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (resp.status === 423) throw new ApiError(423, i18n.global.t('apply.blocked'))
   if (!resp.ok) {
+    let draftConflict = false
     let msg = `HTTP ${resp.status}`
     const fields: Record<string, string> = {}
     try {
@@ -137,6 +137,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       // hides the one sentence that says what was wrong with their input.
       // A reason with a `body.<field>` location is also kept by field, and
       // not repeated in the sentence when it already is the sentence.
+      draftConflict = resp.status === 409 && !!err?.draft
       const detail: string = err?.detail || err?.title || msg
       const reasons: string[] = []
       for (const e of Array.isArray(err?.errors) ? err.errors : []) {
@@ -150,7 +151,16 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     } catch {
       // non-JSON error body; keep the status message
     }
-    throw new ApiError(resp.status, msg, fields)
+    if (
+      resp.status === 409 &&
+      !draftConflict &&
+      ((method === 'POST' && path === '/apply') ||
+        (method === 'DELETE' && path === '/apply/changes'))
+    )
+      msg = i18n.global.t('apply.pendingConflict')
+    const failure = new ApiError(resp.status, msg, fields)
+    failure.draftConflict = draftConflict
+    throw failure
   }
   if (resp.status === 204) return undefined as T
   return (await resp.json()) as T
@@ -194,8 +204,11 @@ export const api = {
   // than "it did not happen" — the live stream and GET /apply are what tell
   // the truth afterwards.
   applyState: () => request<ApplyState>('GET', '/apply'),
-  applyConfig: (timeoutSeconds?: number) =>
-    request<ApplyState>('POST', '/apply', { timeout_seconds: timeoutSeconds ?? 0 }),
+  applyConfig: (version: string, timeoutSeconds?: number) =>
+    request<ApplyState>('POST', '/apply', {
+      draft_version: version,
+      timeout_seconds: timeoutSeconds ?? 0,
+    }),
   confirmApply: (token: string) => request<ApplyState>('POST', '/apply/confirm', { token }),
   revertApply: () => request<ApplyState>('POST', '/apply/revert'),
 
@@ -203,43 +216,35 @@ export const api = {
   // POST /apply commits it, under the watchdog. The two verbs stay apart all
   // the way down to uci (internal/adapters/openwrt/network_write.go), which is
   // what makes editing the uplink survivable.
-  stageWAN: (cfg: WANConfig) => request<StagedChanges>('PUT', '/network/wan', cfg),
+  stageWAN: (cfg: WANConfig) => stage('PUT', '/network/wan', cfg),
   // The local network, staged the same way and in three pieces, because the
   // device refuses them for three different reasons: the router's own address
   // can strand the pool, the pool can fall outside the network, and a
   // reservation can point anywhere. One endpoint per decision keeps a refusal
   // attached to the decision that caused it.
-  stageLAN: (cfg: LANConfig) => request<StagedChanges>('PUT', '/network/lan', cfg),
-  stageHandout: (cfg: HandoutConfig) => request<StagedChanges>('PUT', '/network/lan/handout', cfg),
-  stageReservation: (cfg: ReservationConfig) =>
-    request<StagedChanges>('PUT', '/network/lan/reservations', cfg),
+  stageLAN: (cfg: LANConfig) => stage('PUT', '/network/lan', cfg),
+  stageHandout: (cfg: HandoutConfig) => stage('PUT', '/network/lan/handout', cfg),
+  stageReservation: (cfg: ReservationConfig) => stage('PUT', '/network/lan/reservations', cfg),
   removeReservation: (id: string) =>
-    request<StagedChanges>('DELETE', `/network/lan/reservations/${encodeURIComponent(id)}`),
+    stage('DELETE', `/network/lan/reservations/${encodeURIComponent(id)}`),
   // The firewall (#35, #46). Every change here is dangerous (D-69): the apply
   // bar will run it under the confirmation window.
   firewall: () => request<FirewallStatus>('GET', '/firewall'),
-  stagePortForward: (cfg: PortForwardConfig) =>
-    request<StagedChanges>('PUT', '/firewall/port-forwards', cfg),
+  stagePortForward: (cfg: PortForwardConfig) => stage('PUT', '/firewall/port-forwards', cfg),
   removePortForward: (id: string) =>
-    request<StagedChanges>('DELETE', `/firewall/port-forwards/${encodeURIComponent(id)}`),
-  stageRule: (cfg: FirewallRuleConfig) => request<StagedChanges>('PUT', '/firewall/rules', cfg),
-  removeRule: (id: string) =>
-    request<StagedChanges>('DELETE', `/firewall/rules/${encodeURIComponent(id)}`),
+    stage('DELETE', `/firewall/port-forwards/${encodeURIComponent(id)}`),
+  stageRule: (cfg: FirewallRuleConfig) => stage('PUT', '/firewall/rules', cfg),
+  removeRule: (id: string) => stage('DELETE', `/firewall/rules/${encodeURIComponent(id)}`),
   moveRule: (id: string, before: string) =>
-    request<StagedChanges>(
-      'POST',
-      `/firewall/rules/${encodeURIComponent(id)}/move`,
-      before ? { before } : {},
-    ),
+    stage('POST', `/firewall/rules/${encodeURIComponent(id)}/move`, before ? { before } : {}),
   // Static routes (#37, #48). Every change can take the panel's own address
   // away, so the apply bar runs it under the confirmation window.
   staticRoutes: () => request<RoutesStatus>('GET', '/network/routes'),
-  stageStaticRoute: (cfg: StaticRouteConfig) =>
-    request<StagedChanges>('PUT', '/network/routes', cfg),
-  removeStaticRoute: (id: string) =>
-    request<StagedChanges>('DELETE', `/network/routes/${encodeURIComponent(id)}`),
-  stagedChanges: () => request<StagedChanges>('GET', '/apply/changes'),
-  discardStaged: () => request<void>('DELETE', '/apply/changes'),
+  stageStaticRoute: (cfg: StaticRouteConfig) => stage('PUT', '/network/routes', cfg),
+  removeStaticRoute: (id: string) => stage('DELETE', `/network/routes/${encodeURIComponent(id)}`),
+  stagedChanges: () => request<components['schemas']['ReviewedDraft']>('GET', '/apply/changes'),
+  discardStaged: (version: string) =>
+    request<void>('DELETE', '/apply/changes', { draft_version: version }),
 
   interfaces: () => request<NetworkInterface[]>('GET', '/network/interfaces'),
   // What is set for a connection, the draft included; for the uplink when none
@@ -304,27 +309,25 @@ export const api = {
     request<{ password: string }>('GET', `/wifi/networks/${encodeURIComponent(id)}/password`),
   // A radio edit is a draft, applied through the apply bar with its window.
   stageWiFiRadio: (id: string, cfg: RadioConfig) =>
-    request<StagedChanges>('PUT', `/wifi/radios/${encodeURIComponent(id)}`, cfg),
-  stageWiFiCountry: (country: string) =>
-    request<StagedChanges>('PUT', '/wifi/country', { country }),
+    stage('PUT', `/wifi/radios/${encodeURIComponent(id)}`, cfg),
+  stageWiFiCountry: (country: string) => stage('PUT', '/wifi/country', { country }),
   // A network's name and password apply AT ONCE, with no window (D-100).
   setWiFiAccess: (id: string, cfg: AccessConfig) =>
     request<{ changes: ConfigChange[] }>('PUT', `/wifi/networks/${encodeURIComponent(id)}`, cfg),
   // The guest network (#58): every edit is drafted for the apply bar.
-  stageWiFiGuest: (cfg: GuestConfig) => request<StagedChanges>('POST', '/wifi/guest', cfg),
-  stageWiFiGuestEnabled: (enabled: boolean) =>
-    request<StagedChanges>('PUT', '/wifi/guest', { enabled }),
-  removeWiFiGuest: () => request<StagedChanges>('DELETE', '/wifi/guest'),
+  stageWiFiGuest: (cfg: GuestConfig) => stage('POST', '/wifi/guest', cfg),
+  stageWiFiGuestEnabled: (enabled: boolean) => stage('PUT', '/wifi/guest', { enabled }),
+  removeWiFiGuest: () => stage('DELETE', '/wifi/guest'),
   // Not a configuration change (#55): the router sends the wake packet at once.
   wakeDevice: (mac: string) => request<void>('POST', `/devices/${encodeURIComponent(mac)}/wake`),
   // Firewall changes too (#54): a schedule, or its removal.
   stageDeviceSchedule: (mac: string, s: { days: string[]; from: string; to: string }) =>
-    request<unknown>('PUT', `/devices/${encodeURIComponent(mac)}/schedule`, s),
+    stage('PUT', `/devices/${encodeURIComponent(mac)}/schedule`, s),
   removeDeviceSchedule: (mac: string) =>
-    request<unknown>('DELETE', `/devices/${encodeURIComponent(mac)}/schedule`),
+    stage('DELETE', `/devices/${encodeURIComponent(mac)}/schedule`),
   // A firewall change (#53): staged like a reservation, applied by the bar.
   stageDeviceInternet: (mac: string, allowed: boolean) =>
-    request<unknown>('PUT', `/devices/${encodeURIComponent(mac)}/internet`, { allowed }),
+    stage('PUT', `/devices/${encodeURIComponent(mac)}/internet`, { allowed }),
   nameDevice: (mac: string, name: string) =>
     request<void>('PUT', `/devices/${encodeURIComponent(mac)}/name`, { name }),
   markDevicesKnown: (macs: string[]) => request<void>('POST', '/devices/known', { macs }),

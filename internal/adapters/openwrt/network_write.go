@@ -593,6 +593,13 @@ func redact(secret bool, value string) string {
 // the page swaps one for the other. Until M3.1a this one spoke uci — it put
 // the raw key in the label and had no "before" value at all.
 func (m networkManager) StagedChanges() ([]core.ConfigChange, error) {
+	return m.ReadDraft(nil)
+}
+
+// ReadDraft passes the complete, unredacted delta to the version check.
+// A match needs no expensive lookups for the display columns. Never return
+// raw values in a response, including when a read fails.
+func (m networkManager) ReadDraft(needRows func([]byte) bool) ([]core.ConfigChange, error) {
 	if m.run == nil {
 		return nil, core.ErrNotImplemented
 	}
@@ -604,6 +611,9 @@ func (m networkManager) StagedChanges() ([]core.ConfigChange, error) {
 		return nil, fmt.Errorf("openwrt: read staged changes: %w", err)
 	}
 
+	if needRows != nil && !needRows(out) {
+		return nil, nil
+	}
 	edits := parseStagedEdits(string(out))
 	if len(edits) == 0 {
 		return nil, nil
@@ -625,11 +635,15 @@ func (m networkManager) StagedChanges() ([]core.ConfigChange, error) {
 			for k, v := range values {
 				before[k] = v
 			}
-		} // else: the "before" column is lost, the draft is not — see below.
+		} else if needRows != nil {
+			return nil, core.ErrDraftUnreadable
+		}
 		if values, err := m.stagedValues(ctx, config, want); err == nil {
 			for k, v := range values {
 				after[k] = v
 			}
+		} else if needRows != nil {
+			return nil, core.ErrDraftUnreadable
 		}
 	}
 

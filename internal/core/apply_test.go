@@ -696,3 +696,35 @@ func TestImmediatePlanKeepsLockThroughStage(t *testing.T) {
 		t.Fatal("concurrent draft crossed an immediate edit")
 	}
 }
+
+func TestReviewCheckPrecedesSnapshotAndJournalUnderLock(t *testing.T) {
+	f := &fakeApplier{}
+	c, _ := newTestCoordinator(f)
+	j := &fakeJournal{}
+	c.WithJournal(j)
+	revision := 1
+	reviewed := 0
+	checkLocked := func() {
+		if c.mu.TryLock() {
+			c.mu.Unlock()
+			t.Fatal("draft access outside apply lock")
+		}
+	}
+	if err := c.ReadDraft(func() error { checkLocked(); reviewed = revision; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stage(func() error { revision++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	conflict := errors.New("changed")
+	_, err := c.ApplyChecked(time.Minute, func() error {
+		checkLocked()
+		if revision != reviewed {
+			return conflict
+		}
+		return nil
+	})
+	if !errors.Is(err, conflict) || j.saves != 0 || f.snapshots != 0 || f.commits != 0 || c.State().Phase != PhaseIdle {
+		t.Fatal("stale review mutated the transaction")
+	}
+}

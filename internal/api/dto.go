@@ -103,7 +103,8 @@ type ApplyOutput struct {
 // notice is the same as having no watchdog.
 type ApplyTxInput struct {
 	Body struct {
-		TimeoutSeconds int `json:"timeout_seconds,omitempty" minimum:"0" maximum:"600" doc:"Confirmation window in seconds; 0 uses the server default"`
+		DraftVersion   draftVersion `json:"draft_version,omitempty" nullable:"false" pattern:"^[0-9a-f]{64}$" doc:"Opaque version from GET /apply/changes. Omit only for legacy, unguarded apply."`
+		TimeoutSeconds int          `json:"timeout_seconds,omitempty" minimum:"0" maximum:"600" doc:"Confirmation window in seconds; 0 uses the server default"`
 	}
 }
 
@@ -237,12 +238,30 @@ type StageWANInput struct {
 }
 
 type ChangesOutput struct {
-	Body struct {
-		Changes []core.ConfigChange `json:"changes"`
-		// Dangerous is true when any staged edit can cut the panel's own
-		// access, which is what makes the confirmation window mandatory.
-		Dangerous bool `json:"dangerous"`
-	}
+	Body StagedDraft
+}
+
+type StagedDraft struct {
+	ChangesOutputBody
+	PreviousVersion string `json:"previous_version,omitempty" doc:"Complete draft version immediately before this save."`
+	SavedVersion    string `json:"saved_version,omitempty" doc:"Complete draft version immediately after this save. If either version is missing, require review."`
+	PreviousEmpty   bool   `json:"previous_empty" doc:"True only if the unredacted draft was proven empty before this save."`
+}
+
+type ReviewOutput struct {
+	Body ReviewedDraft
+}
+
+type ReviewedDraft struct {
+	ChangesOutputBody
+	DraftVersion string `json:"draft_version" doc:"Opaque version of the complete draft, including masked values. Review again after the daemon restarts."`
+}
+
+type ChangesOutputBody struct {
+	Changes []core.ConfigChange `json:"changes"`
+	// Dangerous is true when any staged edit can cut the panel's own
+	// access, which is what makes the confirmation window mandatory.
+	Dangerous bool `json:"dangerous"`
 }
 
 // RulesStatusOutput is the rules screen in one answer: every rule with its

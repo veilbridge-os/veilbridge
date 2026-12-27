@@ -160,10 +160,11 @@ type ApplyCoordinator struct {
 	// cannot survive its own process dying.
 	journal ApplyJournal
 
-	mu       sync.Mutex
-	phase    ApplyPhase
-	token    string
-	deadline time.Time
+	draftRevision uint64
+	mu            sync.Mutex
+	phase         ApplyPhase
+	token         string
+	deadline      time.Time
 	// window is the confirmation window of the transaction in flight; zero
 	// when none is, and then State reports DefaultApplyWindow.
 	window   time.Duration
@@ -282,7 +283,28 @@ func (c *ApplyCoordinator) Stage(stage func() error) error {
 	if err := c.readyLocked(); err != nil {
 		return err
 	}
+	// Even a failed write may leave a partial draft. Wake the streams so
+	// other tabs read it again without polling UCI.
+	c.draftRevision++
 	return stage()
+}
+
+// ReadDraft serializes a review with writers, even when writes are blocked.
+func (c *ApplyCoordinator) ReadDraft(read func() error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	unlock, err := c.lockJournal()
+	if err != nil {
+		return ErrDraftUnreadable
+	}
+	defer unlock()
+	return read()
+}
+
+// ApplyChecked verifies the reviewed draft under the same lock as Snapshot
+// and Commit. A refusal must have no side effects on the journal or device.
+func (c *ApplyCoordinator) ApplyChecked(timeout time.Duration, check func() error) (ApplyState, error) {
+	return c.apply(timeout, check, nil)
 }
 
 func (c *ApplyCoordinator) Apply(timeout time.Duration) (ApplyState, error) {
@@ -318,6 +340,8 @@ func (c *ApplyCoordinator) apply(timeout time.Duration, check, stage func() erro
 				return c.stateLocked(), err
 			}
 		}
+	}
+	if check != nil {
 		if err := check(); err != nil {
 			return c.stateLocked(), err
 		}
@@ -471,9 +495,16 @@ func (c *ApplyCoordinator) autoRevert(token string)     { _, _ = c.resolve(token
 
 // State reports the current phase for the API and the apply-bar.
 func (c *ApplyCoordinator) State() ApplyState {
+	state, _ := c.StateWithRevision()
+	return state
+}
+
+// StateWithRevision lets the stream detect draft writes even in the same
+// apply phase. This counter is a wakeup, never proof of a reviewed draft.
+func (c *ApplyCoordinator) StateWithRevision() (ApplyState, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.stateLocked()
+	return c.stateLocked(), c.draftRevision
 }
 
 func (c *ApplyCoordinator) stateLocked() ApplyState {

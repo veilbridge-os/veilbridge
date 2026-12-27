@@ -20,10 +20,11 @@ import {
   type StaticRoute,
 } from '@/api/client'
 import VbIcon from '@/components/VbIcon.vue'
-import { refreshStaged, useLive } from '@/stores/live'
+import { rendered } from '@/lib/draftReview'
+import { refreshStaged, submitDraft, useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
-const { applyState, staged, stale, lastUpdate } = useLive()
+const { review, draftPending, applyState, staged, stale, lastUpdate } = useLive()
 
 const st = ref<RoutesStatus | null>(null)
 const loaded = ref(false)
@@ -192,7 +193,7 @@ async function run(key: string, fn: () => Promise<unknown>) {
     listError.value = failure(e)
   } finally {
     working.value = ''
-    await refreshStaged()
+    if (key !== 'discard') await refreshStaged()
     await load()
   }
 }
@@ -319,7 +320,7 @@ async function hiddenRemove() {
   if (r) await remove(r)
 }
 
-const discard = () => run('discard', () => api.discardStaged())
+const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered(event), 'discard'))
 </script>
 
 <template>
@@ -453,7 +454,7 @@ const discard = () => run('discard', () => api.discardStaged())
       </el-card>
 
       <div v-if="draftCount" class="vb-rt__actions">
-        <el-button :disabled="busy" @click="discard">{{ t('lan.cancel') }}</el-button>
+        <el-button :data-version="review.version" :disabled="busy || draftPending || review.failed || review.changed" @click="discard">{{ t('lan.cancel') }}</el-button>
       </div>
     </template>
 

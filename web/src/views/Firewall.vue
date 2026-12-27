@@ -23,10 +23,11 @@ import {
   type PortForward,
 } from '@/api/client'
 import VbIcon from '@/components/VbIcon.vue'
-import { refreshStaged, useLive } from '@/stores/live'
+import { rendered } from '@/lib/draftReview'
+import { refreshStaged, submitDraft, useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
-const { applyState, staged, stale, lastUpdate, can } = useLive()
+const { review, draftPending, applyState, staged, stale, lastUpdate, can } = useLive()
 
 const fw = ref<FirewallStatus | null>(null)
 const lan = ref<LANStatus | null>(null)
@@ -250,7 +251,7 @@ async function run(key: string, fn: () => Promise<unknown>) {
     listError.value = failure(e)
   } finally {
     working.value = ''
-    await refreshStaged()
+    if (key !== 'discard') await refreshStaged()
     await load()
   }
 }
@@ -592,7 +593,7 @@ const ACTION_HINT: Record<string, () => string> = {
   drop: () => t('fw.actionHint.drop'),
 }
 
-const discard = () => run('discard', () => api.discardStaged())
+const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered(event), 'discard'))
 </script>
 
 <template>
@@ -848,7 +849,7 @@ const discard = () => run('discard', () => api.discardStaged())
       </el-card>
 
       <div v-if="draftCount" class="vb-fw__actions">
-        <el-button :disabled="busy" @click="discard">{{ t('lan.cancel') }}</el-button>
+        <el-button :data-version="review.version" :disabled="busy || draftPending || review.failed || review.changed" @click="discard">{{ t('lan.cancel') }}</el-button>
       </div>
     </template>
 

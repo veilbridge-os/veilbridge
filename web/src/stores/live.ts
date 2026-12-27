@@ -10,22 +10,45 @@
 // screen.
 import { computed, readonly, ref } from 'vue'
 import {
+  ApiError,
   type ApplyState,
   api,
   type Capabilities,
-  type ConfigChange,
   isAuthed,
   type MetricSample,
   openEvents,
   type SystemInfo,
 } from '@/api/client'
 
+import {
+  acknowledge,
+  draftReader,
+  emptyReview,
+  reviewedVersion,
+  updateReview,
+} from '@/lib/draftReview'
+
+import { receipts, review } from '@/stores/draft'
+
 const system = ref<SystemInfo | null>(null)
 const applyState = ref<ApplyState | null>(null)
 // staged is the draft the DEVICE holds, never anything this tab remembers: a
 // draft outlives the page and the daemon, so a reload, a second tab and a
 // second operator all have to see the same pending change.
-const staged = ref<ConfigChange[]>([])
+
+const staged = computed(() => review.value.rows)
+const drafts = draftReader(
+  () => api.stagedChanges(),
+  (next) => {
+    review.value = updateReview(review.value, next)
+    return !review.value.failed
+  },
+)
+let stateRead = 0
+function onFocus() {
+  void refreshStaged()
+}
+
 const capabilities = ref<Capabilities>({})
 const liveSamples = ref<MetricSample[]>([])
 const connected = ref(false)
@@ -73,6 +96,7 @@ function pushSample(s: MetricSample | undefined) {
 export function startLive() {
   if (started || !isAuthed()) return
   started = true
+  window.addEventListener('focus', onFocus)
   clock = window.setInterval(() => {
     nowTs.value = Date.now()
   }, 1000)
@@ -108,6 +132,9 @@ export function startLive() {
           break
         }
         case 'apply':
+          // Initial frame, reconnect, phase change or another tab's write.
+          stateRead++
+          void refreshStaged()
           applyState.value = (e.data as { state: ApplyState }).state
           break
         case 'error':
@@ -131,7 +158,11 @@ export function stopLive() {
   connected.value = false
   system.value = null
   applyState.value = null
-  staged.value = []
+  window.removeEventListener('focus', onFocus)
+  drafts.invalidate()
+  stateRead++
+  receipts.reset()
+  review.value = emptyReview()
   liveSamples.value = []
   lastUpdate.value = null
   deviceError.value = null
@@ -140,8 +171,10 @@ export function stopLive() {
 /** refreshApply pulls the transaction state after an action, without waiting
  * for the next pushed frame. */
 export async function refreshApply() {
+  const ticket = ++stateRead
   try {
-    applyState.value = await api.applyState()
+    const current = await api.applyState()
+    if (ticket === stateRead) applyState.value = current
   } catch {
     // Unreachable devices are reported by the stream, not by this helper.
   }
@@ -154,15 +187,43 @@ export async function refreshApply() {
  * matter which one the operator's reload happened to take. Says whether the
  * device answered. */
 export async function refreshStaged(): Promise<boolean> {
+  return drafts.refresh()
+}
+
+// A conflict may already be older than a stream notification. Invalidate
+// in-flight reads and fetch a new pair rather than installing its body.
+function invalidateDraft() {
+  drafts.invalidate()
+  review.value = { ...review.value, changed: true, failed: true, conflict: true }
+}
+
+export function acknowledgeDraft(version?: string) {
+  const accepted = acknowledge(review.value, version)
+  if (accepted !== review.value) receipts.reset()
+  review.value = accepted
+}
+
+const draftPending = ref(false)
+export async function submitDraft(rendered: string | undefined, action: 'apply' | 'discard') {
+  const version = reviewedVersion(review.value, rendered)
+  if (!version || draftPending.value) return false
+  draftPending.value = true
   try {
-    const out = await api.stagedChanges()
-    staged.value = out.changes ?? []
+    if (action === 'apply') await api.applyConfig(version)
+    else await api.discardStaged(version)
     return true
-  } catch {
-    // Keep the last known list. An unreachable device is announced by the
-    // stream; blanking the draft here would suggest it went away, and it did
-    // not — it is on the device.
-    return false
+  } catch (e) {
+    if (e instanceof ApiError && e.draftConflict) {
+      invalidateDraft()
+      return false
+    }
+    throw e
+  } finally {
+    try {
+      await refreshApply()
+    } finally {
+      draftPending.value = false
+    }
   }
 }
 
@@ -171,6 +232,8 @@ export function useLive() {
     system: readonly(system),
     applyState: readonly(applyState),
     staged: readonly(staged),
+    draftPending: computed(() => draftPending.value || !!review.value.saving),
+    review: computed(() => review.value),
     capabilities: readonly(capabilities),
     samples: readonly(liveSamples),
     connected: readonly(connected),

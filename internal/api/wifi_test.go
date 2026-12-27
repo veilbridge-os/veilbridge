@@ -56,14 +56,23 @@ func (f *fakeWiFi) PrepareAccess(id string, cfg core.AccessConfig) (*core.Access
 
 // draftNetwork is the mock network with a draft that may hold edits.
 type draftNetwork struct {
+	hidden    byte
+	failAfter bool
 	core.NetworkManager
 	draft    []core.ConfigChange
 	draftErr error
 }
 
-func (n *draftNetwork) StageWAN(core.WANConfig) ([]core.ConfigChange, error) { return nil, nil }
-func (n *draftNetwork) StagedChanges() ([]core.ConfigChange, error)          { return n.draft, n.draftErr }
-func (n *draftNetwork) DiscardStaged() error                                 { n.draft = nil; return nil }
+func (n *draftNetwork) StageWAN(core.WANConfig) ([]core.ConfigChange, error) {
+	n.hidden++
+	if n.failAfter {
+		n.draftErr = errors.New("read unavailable")
+	}
+	n.draft = []core.ConfigChange{{Label: "WAN"}}
+	return n.draft, nil
+}
+func (n *draftNetwork) StagedChanges() ([]core.ConfigChange, error) { return n.draft, n.draftErr }
+func (n *draftNetwork) DiscardStaged() error                        { n.hidden++; n.draft = nil; return nil }
 
 type wifiAdapter struct {
 	*mock.Adapter

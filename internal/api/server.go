@@ -2,12 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -24,11 +25,12 @@ import (
 // Server wires the core managers (for operations) and the config store (for
 // auth + backup/restore) into a Huma API mounted on a net/http mux.
 type Server struct {
-	adapter core.Adapter
-	store   *config.Store
-	tokens  *tokenIssuer
-	api     huma.API
-	mux     *http.ServeMux
+	adapter  core.Adapter
+	draftKey [32]byte
+	store    *config.Store
+	tokens   *tokenIssuer
+	api      huma.API
+	mux      *http.ServeMux
 	// apply owns the snapshot / confirm / auto-revert transaction (M1.3). It
 	// lives on the server rather than inside a manager because a transaction
 	// spans every manager that writes configuration.
@@ -101,6 +103,7 @@ func New(adapter core.Adapter, store *config.Store, opts Options) (*Server, erro
 		history: history,
 		sampler: metrics.NewSampler(adapter.System(), history),
 	}
+	rand.Read(s.draftKey[:])
 	s.register()
 	s.mountUI()
 	return s, nil
@@ -238,8 +241,22 @@ func (s *Server) register() {
 	}, s.probeRoute)
 
 	// --- apply transaction (M1.3) ---
+	problem := func(description string, model any) *huma.Response {
+		schema := s.api.OpenAPI().Components.Schemas.Schema(reflect.TypeOf(model), true, "")
+		return &huma.Response{Description: description, Content: map[string]*huma.MediaType{
+			"application/problem+json": {Schema: schema},
+		}}
+	}
 	huma.Register(s.api, huma.Operation{
 		OperationID: "applyConfig", Method: http.MethodPost, Path: "/apply",
+		Description: "Send draft_version from the displayed GET /apply/changes result. " +
+			"A changed draft returns 409 with the latest draft for review. " +
+			"Legacy clients and already open old tabs that omit draft_version apply the current draft without protection against stale reviews. " +
+			"The check covers writers sharing the apply lock, not independent external writes.",
+		Responses: map[string]*huma.Response{
+			"409":     problem("Draft changed or another apply is pending", DraftConflict{}),
+			"default": problem("Error", huma.ErrorModel{}),
+		},
 		Summary: "Apply staged configuration with an automatic revert", Tags: []string{"apply"},
 		Middlewares: authed, Security: authSec,
 	}, s.applyConfig)
@@ -295,8 +312,13 @@ func (s *Server) register() {
 	}, s.stagedChanges)
 	huma.Register(s.api, huma.Operation{
 		OperationID: "discardStaged", Method: http.MethodDelete, Path: "/apply/changes",
-		Summary: "Throw away the staged draft without touching the device",
-		Tags:    []string{"apply"}, DefaultStatus: http.StatusNoContent,
+		Summary:     "Throw away the staged draft without touching the device",
+		Description: "Send draft_version from the displayed GET /apply/changes result. A changed draft returns 409 with the latest draft for review. Legacy clients and already open old tabs that omit draft_version discard the current draft without protection against stale reviews. Only writers sharing the apply lock are covered.",
+		Responses: map[string]*huma.Response{
+			"409":     problem("Draft changed or another apply is pending", DraftConflict{}),
+			"default": problem("Error", huma.ErrorModel{}),
+		},
+		Tags: []string{"apply"}, DefaultStatus: http.StatusNoContent,
 		Middlewares: authed, Security: authSec,
 	}, s.discardStaged)
 	huma.Register(s.api, huma.Operation{
@@ -613,9 +635,15 @@ func (s *Server) applyConfig(_ context.Context, in *ApplyTxInput) (*ApplyStateOu
 	}
 	timeout = min(timeout, maxApplyTimeout)
 
-	st, err := s.apply.Apply(timeout)
+	check := s.reviewCheck(in.Body.DraftVersion)
+	st, err := s.apply.ApplyChecked(timeout, check)
+	var conflict *DraftConflict
 	out := &ApplyStateOutput{Body: st}
 	switch {
+	case errors.As(err, &conflict):
+		return nil, conflict
+	case errors.Is(err, core.ErrDraftUnreadable):
+		return nil, huma.Error502BadGateway("cannot read draft")
 	case errors.Is(err, core.ErrWritesBlocked):
 		return nil, blockedError()
 	case err == nil:
@@ -908,7 +936,7 @@ func (s *Server) lanWriter() (core.LANWriter, bool) {
 // rejected value is the caller's mistake and its reason has to land where the
 // client reads it (`detail`), or the operator is told "staging failed" and
 // nothing about which field was wrong.
-func stagedOr(what string, changes []core.ConfigChange, err error) (*ChangesOutput, error) {
+func stagedOr(what string, changes *ChangesOutput, err error) (*ChangesOutput, error) {
 	switch {
 	case errors.Is(err, core.ErrNotImplemented):
 		return nil, huma.Error501NotImplemented(what, err)
@@ -917,7 +945,7 @@ func stagedOr(what string, changes []core.ConfigChange, err error) (*ChangesOutp
 	case err != nil:
 		return nil, refusal(err)
 	}
-	return changesOutput(changes), nil
+	return changes, nil
 }
 
 // lockedStage runs one staging under the apply coordinator's lock, so it can
@@ -927,23 +955,59 @@ func stagedOr(what string, changes []core.ConfigChange, err error) (*ChangesOutp
 // reason it refuses while a guest network waits in the draft: the writers
 // still drop a whole file's draft when their own edit fails, and the guest
 // network would be left without its firewall half for the next apply.
-func (s *Server) lockedStage(fn func() ([]core.ConfigChange, error)) ([]core.ConfigChange, error) {
-	var changes []core.ConfigChange
-	err := s.apply.Stage(func() (err error) {
+func (s *Server) lockedStage(fn func() ([]core.ConfigChange, error)) (*ChangesOutput, error) {
+	return s.stageDraft(false, fn)
+}
+
+// A guest edit owns the entire draft. Read its raw delta and visible rows
+// together under the same lock as the write and the resulting version.
+func (s *Server) stageDraft(guest bool, fn func() ([]core.ConfigChange, error)) (*ChangesOutput, error) {
+	var out *ChangesOutput
+	err := s.apply.Stage(func() error {
+		var reader draftReader
+		var previous string
+		var empty bool
 		if nw, ok := s.writer(); ok {
-			staged, err := nw.StagedChanges()
+			var staged []core.ConfigChange
+			var err error
+			reader, _ = nw.(draftReader)
+			if reader != nil {
+				staged, err = reader.ReadDraft(func(raw []byte) bool {
+					previous = s.signDraft(raw)
+					empty = len(raw) == 0
+					return true
+				})
+			} else {
+				staged, err = nw.StagedChanges()
+			}
 			switch {
-			case err != nil && !errors.Is(err, core.ErrNotImplemented):
-				// Unknown is not "no guest network pending" (review of #58).
-				return fmt.Errorf("%w: %w", errDraftUnreadable, err)
-			case guestDraftPending(staged):
+			case err != nil && (guest || reader != nil || !errors.Is(err, core.ErrNotImplemented)):
+				return errDraftUnreadable
+			case guest && (len(staged) > 0 || (reader != nil && !empty)):
+				return core.ErrDraftNotEmpty
+			case !guest && guestDraftPending(staged):
 				return errGuestDraftPending
 			}
 		}
-		changes, err = fn()
-		return err
+		changes, err := fn()
+		if err != nil {
+			return err
+		}
+		out = changesOutput(changes)
+		if reader != nil && previous != "" {
+			out.Body.PreviousVersion = previous
+			out.Body.PreviousEmpty = empty
+			// A failed post-write read cannot undo a successful save. Omit the
+			// resulting version so the panel cannot silently accept the new draft.
+			var saved string
+			_, err = reader.ReadDraft(func(raw []byte) bool { saved = s.signDraft(raw); return false })
+			if err == nil {
+				out.Body.SavedVersion = saved
+			}
+		}
+		return nil
 	})
-	return changes, err
+	return out, err
 }
 
 // errGuestDraftPending: a guest network waits in the draft (see lockedStage).
@@ -1035,7 +1099,7 @@ func (s *Server) stageWAN(_ context.Context, in *StageWANInput) (*ChangesOutput,
 	if st := s.apply.State(); st.Phase == core.PhaseAwaitingConfirm {
 		return nil, huma.Error409Conflict("a change is already waiting for confirmation")
 	}
-	changes, err := s.lockedStage(func() ([]core.ConfigChange, error) { return w.StageWAN(in.Body) })
+	out, err := s.lockedStage(func() ([]core.ConfigChange, error) { return w.StageWAN(in.Body) })
 	if err != nil {
 		if errors.Is(err, core.ErrNotImplemented) {
 			return nil, huma.Error501NotImplemented("staging", err)
@@ -1046,32 +1110,46 @@ func (s *Server) stageWAN(_ context.Context, in *StageWANInput) (*ChangesOutput,
 		// told "stage uplink" and nothing else.
 		return nil, refusal(err)
 	}
-	return changesOutput(changes), nil
+	return out, nil
 }
 
-func (s *Server) stagedChanges(_ context.Context, _ *struct{}) (*ChangesOutput, error) {
-	w, ok := s.writer()
-	if !ok {
-		return changesOutput(nil), nil
-	}
-	changes, err := w.StagedChanges()
+func (s *Server) stagedChanges(_ context.Context, _ *struct{}) (*ReviewOutput, error) {
+	var out *ReviewOutput
+	err := s.apply.ReadDraft(func() error {
+		var err error
+		out, err = s.readDraft(nil)
+		return err
+	})
 	if err != nil {
-		if errors.Is(err, core.ErrNotImplemented) {
-			return changesOutput(nil), nil
-		}
-		return nil, huma.Error502BadGateway("staged changes", err)
+		return nil, huma.Error502BadGateway("cannot read draft")
 	}
-	return changesOutput(changes), nil
+	return out, nil
 }
 
 func blockedError() error { return huma.NewError(http.StatusLocked, "configuration writes blocked") }
 
-func (s *Server) discardStaged(_ context.Context, _ *struct{}) (*struct{}, error) {
+func (s *Server) discardStaged(_ context.Context, in *DiscardInput) (*struct{}, error) {
 	w, ok := s.writer()
 	if !ok {
 		return nil, huma.Error501NotImplemented("this platform cannot change the uplink")
 	}
-	if err := s.apply.Stage(w.DiscardStaged); err != nil && !errors.Is(err, core.ErrNotImplemented) {
+	var check func() error
+	if in.Body != nil {
+		check = s.reviewCheck(in.Body.DraftVersion)
+	}
+	err := s.apply.Stage(func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		return w.DiscardStaged()
+	})
+	if err != nil && !errors.Is(err, core.ErrNotImplemented) {
+		var conflict *DraftConflict
+		if errors.As(err, &conflict) {
+			return nil, conflict
+		}
 		if errors.Is(err, core.ErrApplyInFlight) {
 			return nil, huma.Error409Conflict(err.Error())
 		}

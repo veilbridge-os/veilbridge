@@ -219,6 +219,13 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- **Apply and Discard act on the changes you see.** With the panel open in two
+  tabs, one could show an old list while Apply took everything in the draft.
+  When the draft was changed somewhere else, a hidden password included, the
+  panel now shows the new list and asks you to check it first. Your own edits
+  do not ask. Scripts that call the API without `draft_version` work as before.
+- After a Wi-Fi change was undone, the panel could go on advising to connect to
+  the new network.
 - **An interrupted change no longer leaves unconfirmed settings behind.** If
   the panel stops or the router reboots before a change is confirmed, the
   previous settings come back and the panel says why. If there is no room to

@@ -22,12 +22,13 @@ import {
   type ReservedAddress,
 } from '@/api/client'
 import VbIcon from '@/components/VbIcon.vue'
+import { rendered } from '@/lib/draftReview'
 import { useDuration } from '@/lib/duration'
-import { refreshStaged, useLive } from '@/stores/live'
+import { refreshStaged, submitDraft, useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
 const router = useRouter()
-const { applyState, staged, stale, lastUpdate } = useLive()
+const { review, draftPending, applyState, staged, stale, lastUpdate } = useLive()
 // How long a change will have to be confirmed, from the daemon (#29): the
 // warning is read BEFORE Apply, so it cannot quote a number from the UI; until
 // the daemon has said, the sentence that needs the number is not shown.
@@ -389,14 +390,13 @@ async function saveManual() {
   }
 }
 
-async function discard() {
+async function discard(event: MouseEvent) {
   clearMessages()
   try {
-    await api.discardStaged()
+    if (!(await submitDraft(rendered(event), 'discard'))) return
   } catch (e) {
     handoutError.value = e instanceof Error ? e.message : String(e)
   }
-  await refreshStaged()
   await load()
 }
 </script>
@@ -621,7 +621,7 @@ async function discard() {
         />
 
         <div class="vb-lan__actions">
-          <el-button :disabled="busy || !draftCount" @click="discard">
+          <el-button :data-version="review.version" :disabled="busy || !draftCount || draftPending || review.failed || review.changed" @click="discard">
             {{ t('lan.cancel') }}
           </el-button>
           <el-button
@@ -691,7 +691,7 @@ async function discard() {
         />
 
         <div class="vb-lan__actions">
-          <el-button :disabled="busy || !draftCount" @click="discard">
+          <el-button :data-version="review.version" :disabled="busy || !draftCount || draftPending || review.failed || review.changed" @click="discard">
             {{ t('lan.cancel') }}
           </el-button>
           <el-button

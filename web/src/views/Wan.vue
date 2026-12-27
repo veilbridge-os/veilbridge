@@ -22,6 +22,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError, api, type PathProbe, type WANStatus } from '@/api/client'
 import VbIcon from '@/components/VbIcon.vue'
+import { rendered } from '@/lib/draftReview'
 import { useDuration } from '@/lib/duration'
 import { askPath, type ProbeFailure } from '@/lib/probe'
 import { type Field, headline, pathSaid, requestOf, sameField, uplinkRows } from '@/lib/uplink'
@@ -34,10 +35,10 @@ import {
   reduce,
   toSend,
 } from '@/lib/uplinkForm'
-import { refreshApply, refreshStaged, useLive } from '@/stores/live'
+import { refreshApply, refreshStaged, submitDraft, useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
-const { applyState, staged, capability, can, stale, lastUpdate } = useLive()
+const { review, draftPending, applyState, staged, capability, can, stale, lastUpdate } = useLive()
 // How long a change will have to be confirmed, from the daemon (#29): the
 // warning is read BEFORE Apply, so it cannot quote a number from the UI; until
 // the daemon has said, the sentence that needs the number is not shown.
@@ -335,9 +336,10 @@ async function save() {
     }
     const fields = toSend(life.value)
     if (!settings.value) return
-    const { changes } = fields.length
+    const receipt = fields.length
       ? await api.stageWAN(requestOf(form.value, settings.value.interface, fields))
-      : { changes: [] }
+      : undefined
+    const changes = receipt?.changes
     const read = await refreshStaged()
     // Putting the old value back empties the draft: that is a change and no draft.
     tell({ type: 'saved', fields, draft: drafted.value > 0 || (!read && !!changes?.length) })
@@ -357,10 +359,9 @@ async function save() {
   }
 }
 
-async function cancel() {
+async function cancel(event: MouseEvent) {
   clearAnswers()
-  // Another tab may have added to the draft since it was last read.
-  await refreshStaged()
+  const version = rendered(event)
   const draft = drafted.value > 0
   if (draft) {
     // The device drops the draft whole, the edits of other screens included.
@@ -377,13 +378,12 @@ async function cancel() {
       }
     }
     try {
-      await api.discardStaged()
+      if (!(await submitDraft(version, 'discard'))) return
     } catch (e) {
       formError.value = e instanceof Error ? e.message : String(e)
       return
     }
     tell({ type: 'canceled', draft })
-    await refreshStaged()
   } else tell({ type: 'canceled', draft })
   await loadSettings()
 }
@@ -738,7 +738,7 @@ const busyCountdown = computed(() => {
         </el-alert>
 
         <div class="vb-wan__actions">
-          <el-button :disabled="busy || saving || (!drafted && !dirty)" @click="cancel">
+          <el-button :data-version="review.version" :disabled="busy || saving || (!drafted && !dirty) || draftPending || (!!drafted && (review.changed || review.failed))" @click="cancel">
             {{ t('wan.cancel') }}
           </el-button>
           <el-button type="primary" :loading="saving" :disabled="busy || !form.proto" @click="save">

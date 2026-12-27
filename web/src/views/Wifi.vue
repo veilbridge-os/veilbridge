@@ -18,11 +18,12 @@
 // between the main network and the radios. Making, turning off and removing
 // it go through the apply bar: they change the network and the firewall. Its
 // password changes like any network's, at once.
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ApiError, api, type WiFiNetwork, type WiFiRadio, type WiFiStatus } from '@/api/client'
 import VbIcon from '@/components/VbIcon.vue'
+import { watchRollback } from '@/lib/applyNotice'
 import {
   bandWord,
   COUNTRIES,
@@ -75,7 +76,10 @@ const onMQ = () => {
 onMounted(() => {
   void load()
   void refreshStaged()
-  poll = window.setInterval(load, POLL_MS)
+  poll = window.setInterval(() => {
+    void load()
+    if (dropped.value) void checkRollback()
+  }, POLL_MS)
   mq = window.matchMedia('(max-width: 560px)')
   onMQ()
   mq.addEventListener('change', onMQ)
@@ -298,11 +302,30 @@ const after = ref<{ at: string; before: number; id: string } | null>(null)
 // replies before the access point restarts (about 2 s), but a slow phone may
 // miss it. A dropped connection here is the expected outcome, not an error.
 const dropped = ref<{ ssid: string; password: string } | null>(null)
+let tracking: ReturnType<typeof watchRollback> | undefined
+
+// A stream frame can have been queued before the edit. Use it as a wakeup,
+// then verify the current outcome independently of any older live reads.
+async function checkRollback() {
+  const current = tracking
+  if (!current || !dropped.value) return
+  if ((await current.check(api.applyState)) && current === tracking) dropped.value = null
+}
+watch(applyState, () => {
+  if (dropped.value) void checkRollback()
+})
+
 async function applyAccess() {
   const n = accessNet.value
-  if (!n) return
+  if (!n || applying.value) return
   applying.value = true
   accessFail.value = ''
+  const next = watchRollback(await api.applyState().catch(() => null))
+  if (!next) {
+    accessFail.value = t('apply.stateUnknown')
+    applying.value = false
+    return
+  }
   try {
     await api.setWiFiAccess(n.id, {
       ssid: form.value.ssid,
@@ -324,7 +347,10 @@ async function applyAccess() {
       formErr.value = Object.fromEntries(Object.entries(e.fields).map(([k, v]) => [k, v]))
       accessStep.value = 'form'
     } else if (!(e instanceof ApiError)) {
+      tracking = next
+      tracking.lostReply()
       dropped.value = { ssid: form.value.ssid, password: confirmPassword.value }
+      void checkRollback()
       accessOpen.value = false
     } else accessFail.value = e.message
   } finally {
