@@ -5,9 +5,9 @@ still answers. If you do not confirm, the router puts the previous settings
 back by itself. So in most cases the way back is simply: **do nothing and wait**
 — the panel tells you the time, usually under two minutes.
 
-This page is for the case that is left: a change that **was confirmed** (from a
-path that still worked, say a cable in a local port) and then turned out to cut
-the way you use to reach the router.
+Use this guide if a confirmed change cut off access or an interrupted
+change left the panel unable to save edits. The commands work without
+the panel or its configuration. In failsafe mode, run `mount_root` first.
 
 ## What the command does
 
@@ -35,6 +35,59 @@ veilbridged -restore-point uci-20260926T163000Z
 
 The router keeps the last five restore points; the panel takes one before every
 change it applies.
+
+## If the panel blocks changes
+
+Run this read-only check on the router console or over a cable via ssh.
+It lists network differences and gives the commands for the current problem.
+
+```sh
+veilbridged -list-restore-points
+```
+
+- **Still waiting for confirmation**. Wait for automatic rollback. During a
+  normal confirmation window the command to keep settings refuses to run.
+- **Usable snapshot, unfinished recovery**. First run
+  `/etc/init.d/veilbridge restart` to retry rollback. Check the list again.
+  If recovery failed on restart, fix the cause and retry or use the manual
+  choice below. A failed restart can be detected even before the old
+  confirmation deadline.
+- **Missing or damaged snapshot, or malformed journal**. Automatic rollback
+  cannot use that evidence. Check the current settings, including Wi-Fi.
+  If the journal itself cannot be read, fix storage or permissions first.
+- **No unfinished change**. If the panel still blocks writes, restart the
+  service. A completed change needs no manual acceptance.
+
+Both network restore commands return 2 if an unfinished change remains
+and no network files can be restored. This can happen when only Wi-Fi
+changed. With no pending problem, identical settings give exit code 0.
+A forced network restore can still replace different network files and
+end a pending change. It discards staged edits. Its `-force` flag alone
+never accepts an unresolved change when there is nothing to restore.
+
+### Keep checked settings after rollback fails
+
+Only do this if you have checked the files and accept the current state.
+**A change may have applied only partially**, and running services may
+still use different settings. This choice ends automatic rollback.
+
+```sh
+veilbridged -keep-current -force
+```
+
+This separate command leaves configuration files and any staged draft
+untouched. It saves a snapshot of the current files within the usual
+five-point history and archives the exact journal bytes in
+`/etc/veilbridge/pending-apply.json.archive` (mode `0600`, replaces the
+previous archive). Keep both private. It records completion only after
+verifying both. It never reloads services or starts the panel.
+
+After success run `/etc/init.d/veilbridge restart`, then review any draft
+in the panel before applying further edits. In failsafe mode, reboot
+after success instead. On a storage error (exit 1), free space if needed,
+check permissions and retry the same command **before restarting**.
+After an interruption, check the list again. Repeating the command after
+completion leaves the files alone. Do not remove the journal manually.
 
 ## Way 1: ssh over a cable
 

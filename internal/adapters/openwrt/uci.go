@@ -183,6 +183,15 @@ func newUCIApplier() *uciApplier {
 
 // Snapshot captures /etc/config as it is right now.
 func (u *uciApplier) Snapshot() (core.Snapshot, error) {
+	return u.snapshot(snapshotOptions{})
+}
+
+type snapshotOptions struct {
+	rescue  bool   // tolerate a malformed journal only under the emergency lock
+	archive []byte // non-nil only when explicitly keeping current settings
+}
+
+func (u *uciApplier) snapshot(opts snapshotOptions) (core.Snapshot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -200,7 +209,7 @@ func (u *uciApplier) Snapshot() (core.Snapshot, error) {
 		return core.Snapshot{}, err
 	}
 	snap := core.Snapshot{Taken: u.now().UTC(), Payload: payload}
-	if err := u.persist(&snap); err != nil {
+	if err := u.saveSnapshot(&snap, opts); err != nil {
 		return core.Snapshot{}, err
 	}
 	return snap, nil
@@ -369,6 +378,10 @@ func stagedPackages(out string) []string {
 // Keep lexical ordering for rescue points, even across a clock adjustment.
 // The suffix sorts after the legacy .tar.gz extension.
 func (u *uciApplier) persist(snap *core.Snapshot) error {
+	return u.saveSnapshot(snap, snapshotOptions{})
+}
+
+func (u *uciApplier) saveSnapshot(snap *core.Snapshot, opts snapshotOptions) error {
 	if u.snapshotDir == "" {
 		return fmt.Errorf("missing snapshot directory")
 	}
@@ -386,9 +399,25 @@ func (u *uciApplier) persist(snap *core.Snapshot) error {
 			ids = append(ids, id)
 		}
 	}
+	protected := ""
+	if u.journal != nil {
+		rec, pending, err := u.journal.Load()
+		if err != nil && !(opts.rescue && errors.Is(err, badJournal)) {
+			return err
+		}
+		if pending {
+			protected = rec.SnapshotID
+		}
+	}
 	snap.ID = "uci-" + snap.Taken.Format("20060102T150405Z")
-	if len(ids) > 0 && ids[len(ids)-1] >= snap.ID {
-		base, seq, _ := strings.Cut(ids[len(ids)-1], "_")
+	// A cut before completion must not fill a missing rollback point with
+	// partial settings, even if the device clock went backwards.
+	latest := protected
+	if len(ids) > 0 {
+		latest = max(latest, ids[len(ids)-1])
+	}
+	if latest >= snap.ID {
+		base, seq, _ := strings.Cut(latest, "_")
 		n, _ := strconv.ParseUint(seq, 10, 64)
 		snap.ID = fmt.Sprintf("%s_%010d", base, n+1)
 		if !snapshotName.MatchString(snap.ID) {
@@ -396,36 +425,41 @@ func (u *uciApplier) persist(snap *core.Snapshot) error {
 		}
 	}
 	path := func(id string) string { return filepath.Join(u.snapshotDir, id+".tar.gz") }
-	if err := u.storage.replace(path(snap.ID), snap.Payload, 0600); err != nil {
-		return err
-	}
-	stored, err := u.LoadSnapshot(snap.ID)
-	if err != nil || !bytes.Equal(stored.Payload, snap.Payload) {
-		return fmt.Errorf("cannot verify saved snapshot")
-	}
-	// Never prune a pending transaction, including during forced rescue.
-	protected := ""
-	if u.journal != nil {
-		rec, pending, err := u.journal.Load()
-		if err != nil {
-			return err
-		}
-		if pending {
-			protected = rec.SnapshotID
+	// A retry after publication must not rotate unchanged history again.
+	reuse := false
+	if opts.archive != nil && len(ids) > 0 {
+		last := ids[len(ids)-1]
+		if prev, err := u.LoadSnapshot(last); err == nil && bytes.Equal(prev.Payload, snap.Payload) {
+			snap.ID, ids, reuse = last, ids[:len(ids)-1], true
 		}
 	}
-	excess := len(ids) + 1 - u.keepSnapshots
-	for _, id := range ids {
-		if excess <= 0 {
-			break
+	publish := func() error {
+		if !reuse {
+			if err := u.storage.replace(path(snap.ID), snap.Payload, 0600); err != nil {
+				return err
+			}
 		}
-		if id == protected {
-			continue
+		stored, err := u.LoadSnapshot(snap.ID)
+		if err != nil || !bytes.Equal(stored.Payload, snap.Payload) {
+			return fmt.Errorf("cannot verify saved snapshot")
 		}
-		if err := os.Remove(path(id)); err != nil {
-			return err
+		excess := len(ids) + 1 - u.keepSnapshots
+		for _, id := range ids {
+			if excess <= 0 {
+				break
+			}
+			if id == protected {
+				continue
+			}
+			if err := os.Remove(path(id)); err != nil {
+				return err
+			}
+			excess--
 		}
-		excess--
+		return u.storage.sync(u.snapshotDir)
 	}
-	return u.storage.sync(u.snapshotDir)
+	if opts.archive == nil {
+		return publish()
+	}
+	return u.journal.completeKeep(snap.ID, opts.archive, publish)
 }

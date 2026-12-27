@@ -219,6 +219,13 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- **A way out when an interrupted change cannot be undone.** If the restore
+  point is lost or damaged, `veilbridged -keep-current -force` on the router
+  keeps the settings as they are now and lets you edit again. Check them first:
+  the interrupted change may be there in part. `-restore-network` no longer
+  says "Nothing to restore" and exits with success while changes are still
+  blocked: it exits with code 2 and names the next step. See
+  [emergency access](./docs/emergency-access.md).
 - **Apply and Discard act on the changes you see.** With the panel open in two
   tabs, one could show an old list while Apply took everything in the draft.
   When the draft was changed somewhere else, a hidden password included, the

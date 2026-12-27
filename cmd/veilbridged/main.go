@@ -40,11 +40,19 @@ func main() {
 		// own configuration and never start the server.
 		restoreNet   = flag.Bool("restore-network", false, "put back the network, firewall and address-handout settings from before the last change that stuck, and exit")
 		restorePoint = flag.String("restore-point", "", "like -restore-network, from this restore point (see -list-restore-points)")
-		listPoints   = flag.Bool("list-restore-points", false, "list the restore points and what differs in each from the settings now, and exit")
-		force        = flag.Bool("force", false, "with -restore-network: restore even while a change waits for confirmation")
+		listPoints   = flag.Bool("list-restore-points", false, "list network differences and show recovery commands for any unfinished change")
+		keep         = flag.Bool("keep-current", false, "after checking a blocked change, keep possibly partial settings without rollback (requires -force, then restart the service)")
+		force        = flag.Bool("force", false, "override the wait for network restore, or explicitly authorize -keep-current")
 	)
 	flag.Parse()
 
+	if *keep {
+		if !validKeepRequest(flag.CommandLine, *force) {
+			fmt.Fprintln(os.Stderr, "Check current settings first. Use veilbridged -keep-current -force alone to accept a possibly partial change.")
+			os.Exit(1)
+		}
+		os.Exit(emergencyRestore(openwrt.RestoreOptions{KeepCurrent: true, Force: true}))
+	}
 	build := buildinfo.Read()
 
 	// -version must answer without touching the config or the host, so that it
@@ -57,7 +65,7 @@ func main() {
 	}
 
 	if *restoreNet || *restorePoint != "" || *listPoints {
-		os.Exit(emergencyRestore(*listPoints, *restorePoint, *force))
+		os.Exit(emergencyRestore(openwrt.RestoreOptions{List: *listPoints, Point: *restorePoint, Force: *force}))
 	}
 
 	store := config.NewStore(*configPath)
@@ -220,11 +228,14 @@ func setPassword(store *config.Store, pw string) error {
 	return store.Save(doc)
 }
 
-// emergencyRestore runs the emergency command (#38) and returns the exit
-// code: 0 done or nothing to do, 2 a change is waiting for confirmation (the
-// device undoes it by itself), 1 anything else.
-func emergencyRestore(list bool, point string, force bool) int {
-	err := openwrt.EmergencyRestore(openwrt.RestoreOptions{List: list, Point: point, Force: force}, os.Stdout)
+// Both flags must be explicit. Reject even flags set to their defaults.
+func validKeepRequest(flags *flag.FlagSet, force bool) bool {
+	return force && flags.NFlag() == 2 && flags.NArg() == 0
+}
+
+// Exit 2 means an unresolved change, including a failed rollback.
+func emergencyRestore(opts openwrt.RestoreOptions) int {
+	err := openwrt.EmergencyRestore(opts, os.Stdout)
 	switch {
 	case err == nil:
 		return 0

@@ -527,7 +527,7 @@ function dismiss() {
       <div class="vb-applybar__body" role="alert">
         <strong>{{ t('apply.revertFailed') }}</strong>
         <p>{{ notice }}</p>
-        <p v-if="applyState?.reason">{{ t('apply.blocked') }}</p>
+        <p>{{ t('apply.blocked') }}</p>
       </div>
       <div class="vb-applybar__actions">
         <el-button @click="refreshApply">{{ t('apply.refreshState') }}</el-button>

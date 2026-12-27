@@ -238,6 +238,15 @@ func (c *ApplyCoordinator) RecoverPending(loader SnapshotLoader) (bool, error) {
 	}
 	c.snapshot = snap
 	err = c.undoLocked("restart")
+	// A restart ends the browser window even if the clock still says otherwise.
+	// Never mark an uncertain completion or replace the original evidence.
+	if err != nil {
+		if j, ok := c.journal.(interface{ MarkRecoveryFailure(ApplyRecord) error }); ok {
+			if markErr := j.MarkRecoveryFailure(rec); markErr != nil {
+				return false, c.blocked("journal")
+			}
+		}
+	}
 	return err == nil, err
 }
 

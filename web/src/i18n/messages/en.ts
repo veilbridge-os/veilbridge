@@ -90,7 +90,7 @@ const en = {
     restoreFailed: 'The change was interrupted. Restoring settings or reloading services failed.',
     uncertain: 'The device could not verify whether the change was saved.',
     blocked:
-      'Further changes are blocked. Restart the service. If the problem persists, use emergency recovery.',
+      'Changes are blocked. Run veilbridged -list-restore-points on the router console for exact commands. If the snapshot is usable, restart the service first. If recovery fails again or the snapshot or journal is damaged, check the settings before keeping them. The change may be only partially applied.',
     revertFailedHint:
       'The device may be unreachable over the network. Connect a computer with a cable and open the panel at its local address — the password has not changed.',
     confirmFailed: 'The confirmation did not reach the device',

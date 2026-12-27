@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +12,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/veilbridge-os/veilbridge/internal/core"
 )
 
 // Emergency access (M3.5, #38, DESIGN D-77/D-78): a way back when a network
@@ -38,7 +40,8 @@ type RestoreOptions struct {
 	// Point restores that snapshot instead of the newest one that differs.
 	Point string
 	// Force restores even while a change waits for confirmation.
-	Force bool
+	Force       bool
+	KeepCurrent bool
 }
 
 // restorePoint is one snapshot, read for the files the panel writes.
@@ -91,43 +94,68 @@ func (e *emergency) printf(format string, args ...any) {
 }
 
 func (e *emergency) restore(opts RestoreOptions) error {
+	if opts.KeepCurrent && (!opts.Force || opts.List || opts.Point != "") {
+		return errors.New("use -keep-current -force alone")
+	}
+	err := e.lockedRestore(opts)
+	if errors.Is(err, syscall.ENOSPC) {
+		return errors.New("storage is full. Free space, then retry")
+	}
+	if opts.KeepCurrent && err != nil && !errors.Is(err, ErrChangePending) {
+		return errors.New("cannot verify the journal or save current settings. Check storage and permissions, then retry -keep-current -force before restarting")
+	}
+	return err
+}
+
+func (e *emergency) lockedRestore(opts RestoreOptions) error {
 	unlock, err := e.journal.Lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	raw, readErr := e.journal.read()
+	if readErr != nil && !opts.List {
+		return readErr
+	}
+	var rec core.ApplyRecord
+	var pending bool
+	if raw != nil {
+		rec, pending, err = decodeJournal(raw)
+	}
+	blocked := pending || err != nil
+	if opts.KeepCurrent {
+		if !blocked {
+			e.printf("No unfinished change. Nothing changed. If writes are still blocked, run /etc/init.d/veilbridge restart.\n")
+			return nil
+		}
+		if e.guidance(rec, err) != nil {
+			return ErrChangePending
+		}
+		return e.keepCurrent(raw)
+	}
+	if blocked && !opts.List && !opts.Force {
+		e.guidance(rec, err)
+		return ErrChangePending
+	}
+	journalErr := err
 	points, err := e.points()
 	if err != nil {
 		return err
 	}
 	if opts.List {
 		e.list(points)
+		if readErr != nil {
+			return readErr
+		}
+		if blocked {
+			e.guidance(rec, journalErr)
+		}
 		return nil
 	}
 
-	if rec, pending, err := e.journal.Load(); err != nil {
-		if !opts.Force {
-			return fmt.Errorf("unreadable pending change, use -force for emergency restore")
-		}
-		e.printf("warning: unreadable pending change\n")
-	} else if pending && !opts.Force {
-		snap, loadErr := e.applier.LoadSnapshot(rec.SnapshotID)
-		if loadErr != nil || validateArchive(snap.Payload) != nil || (rec.Digest != "" && fmt.Sprintf("%x", sha256.Sum256(snap.Payload)) != rec.Digest) {
-			e.printf("The pending snapshot is missing, unreadable or damaged. Automatic recovery cannot use it. List other points with -list-restore-points, then use -restore-point <id> -force.\n")
-			return ErrChangePending
-		}
-		if !rec.Deadline.IsZero() && !rec.Deadline.After(e.now()) {
-			e.printf("The confirmation deadline has passed but recovery is unfinished. Restart the panel to retry or use -restore-network -force.\n")
-			return ErrChangePending
-		}
-		if rec.Deadline.IsZero() {
-			e.printf("An unfinished change needs recovery. Use -force to override it.\n")
-			return ErrChangePending
-		}
-		e.printf("A change is waiting for confirmation. The device undoes it by itself at %s\n"+
-			"(in %s) — wait for that, it is the safer way back.\n"+
-			"To restore now anyway: veilbridged -restore-network -force\n",
-			rec.Deadline.Local().Format("15:04:05"), e.until(rec.Deadline))
+	noRestore := func() error {
+		e.printf("No network files restored. The change remains unresolved.\n")
+		e.guidance(rec, journalErr)
 		return ErrChangePending
 	}
 
@@ -139,8 +167,11 @@ func (e *emergency) restore(opts RestoreOptions) error {
 			}
 		}
 		if chosen == nil {
+			if blocked {
+				return noRestore()
+			}
 			e.list(points)
-			return fmt.Errorf("no restore point %q (the list is above)", opts.Point)
+			return errors.New("no such restore point (the list is above)")
 		}
 	} else {
 		for i := range points {
@@ -150,6 +181,9 @@ func (e *emergency) restore(opts RestoreOptions) error {
 			}
 		}
 		if chosen == nil {
+			if blocked {
+				return noRestore()
+			}
 			e.printf("Nothing to restore: the network settings are the same as before each of the last %d changes.\n", len(points))
 			if len(points) == 0 {
 				e.printf("(There are no restore points yet: the panel takes one before every change it applies.)\n")
@@ -158,10 +192,24 @@ func (e *emergency) restore(opts RestoreOptions) error {
 		}
 	}
 	if len(chosen.differs) == 0 {
+		if blocked {
+			return noRestore()
+		}
 		e.printf("Nothing to restore: %s has the same network settings as now.\n", chosen.id)
 		return nil
 	}
 
+	if blocked {
+		writable := false
+		for _, name := range chosen.differs {
+			if _, ok := chosen.files[name]; ok {
+				writable = true
+			}
+		}
+		if !writable {
+			return noRestore()
+		}
+	}
 	e.printf("Restoring %s from %s (taken %s).\n",
 		strings.Join(chosen.differs, ", "), chosen.id, chosen.taken.Local().Format("2006-01-02 15:04:05"))
 
@@ -169,8 +217,8 @@ func (e *emergency) restore(opts RestoreOptions) error {
 	// undone by the same command. Not fatal: a full overlay must not stand
 	// between a person and their router.
 	undo := ""
-	if snap, err := e.applier.Snapshot(); err != nil {
-		e.printf("warning: could not keep the current settings as a restore point: %v\n", err)
+	if snap, err := e.applier.snapshot(snapshotOptions{rescue: true}); err != nil {
+		e.printf("warning: could not keep the current settings as a restore point.\n")
 	} else {
 		undo = snap.ID
 	}
@@ -180,7 +228,7 @@ func (e *emergency) restore(opts RestoreOptions) error {
 	// A draft left in the staging area would be committed by the next apply
 	// and quietly bring back what is being removed here.
 	if err := e.applier.dropStaged(ctx); err != nil {
-		e.printf("warning: %v\n", err)
+		e.printf("warning: could not discard the staged draft.\n")
 	}
 	for _, c := range chosen.differs {
 		f, ok := chosen.files[c]
@@ -193,7 +241,7 @@ func (e *emergency) restore(opts RestoreOptions) error {
 		}
 		e.printf("  %s: restored\n", c)
 	}
-	if opts.Force {
+	if opts.Force && blocked {
 		// The pending transaction would otherwise undo the whole of
 		// /etc/config over the point chosen here, at the next start (D-78).
 		if err := e.journal.Clear(); err != nil {
@@ -205,7 +253,7 @@ func (e *emergency) restore(opts RestoreOptions) error {
 
 	if _, err := e.run(ctx, "/sbin/reload_config"); err != nil {
 		// Expected in failsafe mode, where the services are not running.
-		e.printf("The files are back, but the services could not be told to reload (%v).\nReboot to apply them: reboot\n", err)
+		e.printf("The files are back, but the services could not be told to reload.\nReboot to apply them: reboot\n")
 		return nil
 	}
 	e.printf("Done: the network service reloaded the restored settings.\n")
@@ -258,7 +306,7 @@ func (e *emergency) points() ([]restorePoint, error) {
 	}
 	var names []string
 	for _, en := range entries {
-		if !en.IsDir() && strings.HasPrefix(en.Name(), "uci-") && strings.HasSuffix(en.Name(), ".tar.gz") {
+		if id, ok := strings.CutSuffix(en.Name(), ".tar.gz"); ok && !en.IsDir() && snapshotName.MatchString(id) {
 			names = append(names, en.Name())
 		}
 	}
@@ -275,7 +323,7 @@ func (e *emergency) points() ([]restorePoint, error) {
 		id := strings.TrimSuffix(name, ".tar.gz")
 		files, err := readSnapshotFiles(filepath.Join(e.snapshotDir, name))
 		if err != nil {
-			e.printf("warning: restore point %s is unreadable, skipped: %v\n", id, err)
+			e.printf("warning: restore point %s is unreadable, skipped.\n", id)
 			continue
 		}
 		p := restorePoint{id: id, files: files}

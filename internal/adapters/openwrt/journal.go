@@ -1,6 +1,7 @@
 package openwrt
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,6 +79,10 @@ func (e entry) checksum() string {
 }
 
 func (j *applyJournal) Save(rec core.ApplyRecord) error {
+	return j.saveAfter(rec, nil)
+}
+
+func (j *applyJournal) saveAfter(rec core.ApplyRecord, before func() error) error {
 	if err := ensureDir(filepath.Dir(j.path)); err != nil {
 		return err
 	}
@@ -90,7 +95,7 @@ func (j *applyJournal) Save(rec core.ApplyRecord) error {
 	if err != nil {
 		return err
 	}
-	return j.storage.replace(j.path, data, 0600)
+	return j.storage.replaceAfter(j.path, data, 0600, before)
 }
 
 var snapshotName = regexp.MustCompile(`^uci-[0-9]{8}T[0-9]{6}Z(_[0-9]{10})?$`)
@@ -98,15 +103,47 @@ var badJournal = errors.New("invalid apply journal")
 
 func (j *applyJournal) Load() (core.ApplyRecord, bool, error) {
 	var zero core.ApplyRecord
-	data, err := os.ReadFile(j.path)
+	data, err := j.read()
+	if err != nil || data == nil {
+		return zero, false, err
+	}
+	return decodeJournal(data)
+}
+
+func (j *applyJournal) read() ([]byte, error) {
+	info, err := os.Lstat(j.path)
 	if os.IsNotExist(err) {
-		if _, statErr := os.Lstat(j.path); os.IsNotExist(statErr) {
-			return zero, false, nil
+		return nil, nil
+	}
+	if err == nil && info.Mode().IsRegular() {
+		if data, err := os.ReadFile(j.path); err == nil {
+			return data, nil
 		}
 	}
-	if err != nil {
-		return zero, false, errors.New("unreadable apply journal")
+	return nil, errors.New("cannot read the apply journal; check storage and permissions, then retry")
+}
+
+// A stale marker cannot authorize a different transaction, even after clock rollback.
+func failureKey(rec core.ApplyRecord) string {
+	data, _ := json.Marshal(rec)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func (j *applyJournal) MarkRecoveryFailure(rec core.ApplyRecord) error {
+	// A failed directory sync may already have published a completed record.
+	if _, pending, err := j.Load(); err != nil || !pending {
+		return err
 	}
+	return j.storage.replace(j.path+".failed", []byte(failureKey(rec)), 0600)
+}
+
+func (j *applyJournal) recoveryFailed(rec core.ApplyRecord) bool {
+	data, err := os.ReadFile(j.path + ".failed")
+	return err == nil && string(data) == failureKey(rec)
+}
+
+func decodeJournal(data []byte) (core.ApplyRecord, bool, error) {
+	var zero core.ApplyRecord
 	var e entry
 	if json.Unmarshal(data, &e) != nil {
 		return zero, false, badJournal

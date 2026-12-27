@@ -17,9 +17,14 @@ Flags:
   settings from before the last change that stuck, and exit (emergency access,
   see [docs/emergency-access.md](../../docs/emergency-access.md)).
 - `-restore-point <id>` — like `-restore-network`, from the given restore point.
-- `-list-restore-points` — list the restore points and what differs in each
-  from the settings now, and exit.
-- `-force` — with `-restore-network` or `-restore-point`: restore even while a
-  change waits for confirmation.
+- `-list-restore-points` lists network differences and gives recovery commands
+  for an unfinished change.
+- With `-restore-network` or `-restore-point`, `-force` overrides the confirmation
+  wait for a network restore. If there is nothing to restore and the journal
+  still blocks changes, both commands exit with code 2.
+- `-keep-current -force` accepts a possibly partial change after you have
+  checked the settings and rollback cannot finish. It leaves any draft alone.
+  Restart the service explicitly before editing again. See
+  [emergency access](../../docs/emergency-access.md).
 
 Graceful shutdown on SIGINT/SIGTERM.

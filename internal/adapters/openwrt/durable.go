@@ -47,6 +47,12 @@ func ensureDir(dir string) error {
 }
 
 func (s storage) replace(path string, data []byte, mode os.FileMode) (err error) {
+	return s.replaceAfter(path, data, mode, nil)
+}
+
+// Stage and flush all dependent files before publishing any of them.
+// A full filesystem during staging leaves the previous generation intact.
+func (s storage) replaceAfter(path string, data []byte, mode os.FileMode, before func() error) (err error) {
 	dir := filepath.Dir(path)
 	create := s.create
 	if create == nil {
@@ -75,6 +81,11 @@ func (s storage) replace(path string, data []byte, mode os.FileMode) (err error)
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
 	}
 	rename := s.rename
 	if rename == nil {
