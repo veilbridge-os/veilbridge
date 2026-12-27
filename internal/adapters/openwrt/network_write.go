@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -316,13 +317,42 @@ func (m networkManager) StageWAN(cfg core.WANConfig) ([]core.ConfigChange, error
 		return nil, core.Refuse("interface", fmt.Errorf("openwrt: %q is not a valid interface name", iface))
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
+	defer cancel()
+
+	now, _, err := m.wanSettingsOf(ctx, iface)
+	if err != nil {
+		return nil, err
+	}
+	cfg, writable, err := onlyChanged(cfg, now)
+	if err != nil {
+		return nil, err
+	}
 	sets, err := wanSettings(cfg)
 	if err != nil {
 		return nil, err
 	}
+	drop := func(keys ...string) {
+		sets = slices.DeleteFunc(sets, func(s wanSetting) bool { return slices.Contains(keys, s.key) })
+	}
+	// The same address written as "192.0.2.1/24" is the same address: spelling
+	// it in two keys is not an edit to put before the owner.
+	if cfg.Proto == core.WANProtoStatic && now.Address == cfg.Address && now.Netmask == cfg.Netmask {
+		drop("ipaddr", "netmask")
+	}
+	// The provider's servers turned off and none given is a setup of its own (a
+	// resolver on the router itself), and saving something else keeps it. Asked
+	// for anew it is a forgotten field, and would leave the router nameless.
+	if cfg.OwnDNS && len(cfg.DNS) == 0 && cfg.Proto != core.WANProtoStatic {
+		if !now.OwnDNS || len(now.DNS) > 0 {
+			return nil, core.Refuse("dns", fmt.Errorf("openwrt: DNS servers of one's own were asked for and none given"))
+		}
+		drop("peerdns", "dns")
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), stageTimeout)
-	defer cancel()
+	if writable != nil {
+		sets = slices.DeleteFunc(sets, func(s wanSetting) bool { return !writable[s.key] })
+	}
 
 	return m.stage(ctx, "network", iface, roleUplink, sets)
 }
@@ -426,36 +456,9 @@ type wanSetting struct {
 func wanSettings(cfg core.WANConfig) ([]wanSetting, error) {
 	switch cfg.Proto {
 	case core.WANProtoDHCP:
-		out := []wanSetting{{key: "proto", value: "dhcp", label: describe("network", roleUplink, "proto")}}
-		if len(cfg.DNS) == 0 {
-			// Back to the provider's resolvers: the other direction of the pair
-			// below, or the panel can set this and never unset it.
-			//
-			// Both keys are REMOVED rather than set to their defaults. Absent is
-			// what "use the provider's resolvers" looks like on a device that was
-			// never touched, so writing `peerdns=1` instead would put a row in
-			// the apply bar on every fresh uplink \u2014 asking somebody to confirm a
-			// change to nothing, on the one screen where confirming is the
-			// dangerous act.
-			return append(out,
-				wanSetting{
-					key:          "peerdns",
-					remove:       true,
-					sameAsAbsent: "1",
-					label:        describe("network", roleUplink, "peerdns"),
-				},
-				wanSetting{key: "dns", remove: true, label: describe("network", roleUplink, "dns")},
-			), nil
-		}
-		// Resolvers given alongside DHCP are not a contradiction — wanting the
-		// address from the provider and the resolvers from somewhere else is
-		// the normal reason people change DNS at all. But netifd would let the
-		// provider's resolvers win unless peerdns is turned off, so asking for
-		// one without the other silently does nothing.
-		out = append(out, wanSetting{
-			key: "peerdns", value: "0", label: describe("network", roleUplink, "peerdns"),
-		})
-		return appendDNS(out, cfg.DNS)
+		return appendOwnDNS([]wanSetting{
+			{key: "proto", value: "dhcp", label: describe("network", roleUplink, "proto")},
+		}, cfg.DNS)
 
 	case core.WANProtoStatic:
 		if ip := net.ParseIP(cfg.Address); ip == nil || ip.To4() == nil {
@@ -472,10 +475,17 @@ func wanSettings(cfg core.WANConfig) ([]wanSetting, error) {
 			{key: "ipaddr", value: cfg.Address, label: describe("network", roleUplink, "ipaddr")},
 			{key: "netmask", value: cfg.Netmask, label: describe("network", roleUplink, "netmask")},
 		}
-		if cfg.Gateway != "" {
-			out = append(out, wanSetting{
-				key: "gateway", value: cfg.Gateway, label: describe("network", roleUplink, "gateway"),
-			})
+		// An empty field is an answer: the one that was there goes away.
+		// Leaving it would show the owner a form without a gateway on a router
+		// that still has one.
+		out = append(out, wanSetting{
+			key: "gateway", value: cfg.Gateway, remove: cfg.Gateway == "",
+			label: describe("network", roleUplink, "gateway"),
+		})
+		if len(cfg.DNS) == 0 {
+			return append(out, wanSetting{
+				key: "dns", remove: true, label: describe("network", roleUplink, "dns"),
+			}), nil
 		}
 		return appendDNS(out, cfg.DNS)
 
@@ -495,11 +505,42 @@ func wanSettings(cfg core.WANConfig) ([]wanSetting, error) {
 				secret: true,
 			})
 		}
-		return appendDNS(out, cfg.DNS)
+		return appendOwnDNS(out, cfg.DNS)
 
 	default:
 		return nil, core.Refuse("proto", fmt.Errorf("openwrt: unknown connection type %q", cfg.Proto))
 	}
+}
+
+// appendOwnDNS is for the types where the provider hands DNS servers out too.
+func appendOwnDNS(out []wanSetting, dns []string) ([]wanSetting, error) {
+	if len(dns) == 0 {
+		// Back to the provider's resolvers: the other direction of the pair
+		// below, or the panel can set this and never unset it.
+		//
+		// Both keys are REMOVED rather than set to their defaults. Absent is
+		// what "use the provider's resolvers" looks like on a device that was
+		// never touched, so writing `peerdns=1` instead would put a row in
+		// the apply bar on every fresh uplink — asking somebody to confirm a
+		// change to nothing, on the one screen where confirming is the
+		// dangerous act.
+		return append(out,
+			wanSetting{
+				key:          "peerdns",
+				remove:       true,
+				sameAsAbsent: "1",
+				label:        describe("network", roleUplink, "peerdns"),
+			},
+			wanSetting{key: "dns", remove: true, label: describe("network", roleUplink, "dns")},
+		), nil
+	}
+	// Resolvers given alongside a provider's address are not a contradiction:
+	// wanting the address from the provider and the resolvers from somewhere
+	// else is the normal reason people change DNS at all. But netifd would let
+	// the provider's resolvers in as well unless peerdns is turned off.
+	return appendDNS(append(out, wanSetting{
+		key: "peerdns", value: "0", label: describe("network", roleUplink, "peerdns"),
+	}), dns)
 }
 
 func appendDNS(out []wanSetting, dns []string) ([]wanSetting, error) {
@@ -1337,8 +1378,10 @@ func (m networkManager) uciDelete(ctx context.Context, key string) error {
 func (m networkManager) uciSet(ctx context.Context, key, value string) error {
 	// key and value are passed as separate arguments and never through a
 	// shell; the runner's allow-list decides what may be executed at all.
-	if _, err := m.run(ctx, "uci", "set", key+"="+value); err != nil {
-		return fmt.Errorf("openwrt: stage %s: %w", key, err)
+	args := []string{"set", key + "=" + value}
+	if _, err := m.run(ctx, "uci", args...); err != nil {
+		// Once more here, whatever runner is behind the seam.
+		return fmt.Errorf("openwrt: stage %s: %w", key, withoutSecrets(err, args))
 	}
 	return nil
 }

@@ -2,10 +2,12 @@ package openwrt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -91,11 +93,44 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		return out, fmt.Errorf("%s %s: %w: %s",
-			name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return out, withoutSecrets(fmt.Errorf("%s %s: %w: %s",
+			name, strings.Join(args, " "), err, strings.TrimSpace(string(out))), args)
 	}
 	return out, nil
 }
+
+// secretLine is a secret setting as uci prints it, `network.wan.password='…'`:
+// a listing cut short by a time limit ends up in the error with what it had
+// printed so far.
+var secretLine = regexp.MustCompile(`(?m)(\.(?:password|key)\+?=)'.*$`)
+
+// withoutSecrets takes passwords out of the text of a failed command. The text
+// is shown under the form, kept in support threads and written to the log; the
+// command holds the password that was being set among its arguments.
+func withoutSecrets(err error, args []string) error {
+	text := err.Error()
+	for _, a := range args {
+		key, value, ok := strings.Cut(a, "=")
+		if ok && value != "" && secretOption(strings.TrimSuffix(key[strings.LastIndex(key, ".")+1:], "+")) {
+			text = strings.ReplaceAll(text, value, "••••")
+		}
+	}
+	text = secretLine.ReplaceAllString(text, "${1}••••")
+	if text == err.Error() {
+		return err
+	}
+	return &redactedError{text: text, err: err}
+}
+
+// redactedError says what may be said and still answers errors.Is: a time limit
+// is told from a refusal by it. It does not hand the original out by name.
+type redactedError struct {
+	text string
+	err  error
+}
+
+func (e *redactedError) Error() string        { return e.text }
+func (e *redactedError) Is(target error) bool { return errors.Is(e.err, target) }
 
 // Journal exposes the on-disk record of a pending transaction. It is an
 // optional capability: the caller asks for it by type assertion, so an adapter

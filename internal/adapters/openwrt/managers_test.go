@@ -182,6 +182,41 @@ func TestProbePathNoTunnel(t *testing.T) {
 	}
 }
 
+// The internet screen asks whether the uplink works, tunnel or not: the
+// measured address is the only proof, and "direct" without one is not.
+func TestProbePathReportsTheDirectAddress(t *testing.T) {
+	for name, c := range map[string]struct {
+		tunnel          bool
+		direct, through string
+	}{
+		"no tunnel":                    {false, "198.51.100.1", ""},
+		"no tunnel, nobody answers":    {false, "", ""},
+		"tunnel works":                 {true, "198.51.100.1", "203.0.113.20"},
+		"tunnel silent":                {true, "198.51.100.1", ""},
+		"tunnel works, direct did not": {true, "", "203.0.113.20"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := newTestVPN(t, &fakeKernelEngine{})
+			if c.tunnel {
+				nodes, _ := m.ImportConfig([]byte(sampleConf))
+				if err := m.Activate(nodes[0].ID); err != nil {
+					t.Fatalf("activate: %v", err)
+				}
+			}
+			sys := newSystemManager(m, nil)
+			sys.askDirect = func() string { return c.direct }
+			sys.askExit = func() string { return c.through }
+			probe, err := sys.ProbePath("example.com", core.TargetDirect)
+			if err != nil {
+				t.Fatalf("probe: %v", err)
+			}
+			if probe.DirectIP != c.direct {
+				t.Errorf("DirectIP = %q, want %q", probe.DirectIP, c.direct)
+			}
+		})
+	}
+}
+
 func TestProbePathThroughTunnel(t *testing.T) {
 	eng := &fakeEngine{dialer: stubDialer{}}
 	m, _ := newTestVPN(t, eng)

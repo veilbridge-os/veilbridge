@@ -109,6 +109,7 @@ func (m *systemManager) ProbePath(target string, expected core.Target) (core.Pat
 	probe := core.PathProbe{Target: target, ExpectedVia: expected}
 
 	direct := m.askDirect()
+	probe.DirectIP = direct
 
 	through := ""
 	active := m.vpn.upKey() != ""

@@ -131,6 +131,14 @@ type InterfacesOutput struct {
 	Body []core.NetworkInterface
 }
 
+type WANSettingsInput struct {
+	Interface string `query:"interface" pattern:"^[a-zA-Z0-9_]{1,32}$" doc:"The connection to read; the uplink when left out."`
+}
+
+type WANSettingsOutput struct {
+	Body core.WANSettings
+}
+
 type WANOutput struct {
 	Body core.WANStatus
 }

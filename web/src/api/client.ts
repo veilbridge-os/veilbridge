@@ -19,6 +19,7 @@ export type ApplyState = components['schemas']['ApplyState']
 export type NetworkInterface = components['schemas']['NetworkInterface']
 export type WANStatus = components['schemas']['WANStatus']
 export type WANConfig = components['schemas']['WANConfig']
+export type WANSettings = components['schemas']['WANSettings']
 export type LANStatus = components['schemas']['LANStatus']
 export type LANConfig = components['schemas']['LANConfig']
 export type HandoutConfig = components['schemas']['HandoutConfig']
@@ -236,6 +237,18 @@ export const api = {
   discardStaged: () => request<void>('DELETE', '/apply/changes'),
 
   interfaces: () => request<NetworkInterface[]>('GET', '/network/interfaces'),
+  // What is set for a connection, the draft included; for the uplink when none
+  // is named. 404: it has no settings to change.
+  async wanSettings(iface = ''): Promise<WANSettings | null> {
+    try {
+      const query = iface ? `?interface=${encodeURIComponent(iface)}` : ''
+      return await request<WANSettings>('GET', `/network/wan/settings${query}`)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null
+      throw e
+    }
+  },
+
   // 404 here means "this device has no uplink", which is a state and not a
   // failure. It is surfaced as null so callers stop at a value instead of an
   // exception.

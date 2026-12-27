@@ -214,6 +214,7 @@ func (System) ProbePath(target string, expected core.Target) (core.PathProbe, er
 		ActualVia:   expected,
 		OK:          true,
 		Detail:      "mock probe",
+		DirectIP:    "198.51.100.42",
 	}, nil
 }
 
@@ -247,6 +248,10 @@ func (m Network) WANInfo() (core.WANStatus, error) {
 		SelectedBy: "default-route",
 		Candidates: []string{"wan"},
 	}, nil
+}
+
+func (Network) WANSettings(string) (core.WANSettings, error) {
+	return core.WANSettings{Interface: "wan", Proto: core.WANProtoDHCP}, nil
 }
 
 // FirewallInfo describes the stock firewall of a home router plus one port

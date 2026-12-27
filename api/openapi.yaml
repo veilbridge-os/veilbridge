@@ -1009,6 +1009,8 @@ components:
           type: string
         detail:
           type: string
+        directIP:
+          type: string
         expectedVia:
           type: string
         ok:
@@ -1756,14 +1758,67 @@ components:
           type: string
         netmask:
           type: string
+        only:
+          items:
+            enum:
+              - proto
+              - address
+              - netmask
+              - gateway
+              - dns
+              - ownDNS
+              - username
+              - password
+            type: string
+          type:
+            - array
+            - "null"
+        ownDNS:
+          type: boolean
         password:
           type: string
         proto:
           type: string
         username:
           type: string
+      type: object
+    WANSettings:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/WANSettings.json
+          format: uri
+          readOnly: true
+          type: string
+        address:
+          type: string
+        dns:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        gateway:
+          type: string
+        hasPassword:
+          type: boolean
+        interface:
+          type: string
+        netmask:
+          type: string
+        ownDNS:
+          type: boolean
+        proto:
+          type: string
+        username:
+          type: string
       required:
+        - interface
         - proto
+        - ownDNS
+        - hasPassword
       type: object
     WANStatus:
       additionalProperties: false
@@ -3231,6 +3286,67 @@ paths:
       security:
         - bearerAuth: []
       summary: Stage a new uplink configuration (does not apply it)
+      tags:
+        - network
+  /network/wan/settings:
+    get:
+      description: "With nothing leading outside this is the connection called `wan`. 404 means there are no settings to change: no such connection, or one that a modem or a program made and that has none."
+      operationId: getWANSettings
+      parameters:
+        - description: The connection to read; the uplink when left out.
+          explode: false
+          in: query
+          name: interface
+          schema:
+            description: The connection to read; the uplink when left out.
+            pattern: ^[a-zA-Z0-9_]{1,32}$
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WANSettings"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+        "501":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Implemented
+        "502":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Gateway
+      security:
+        - bearerAuth: []
+      summary: What is set for the uplink, the draft included
       tags:
         - network
   /nodes:

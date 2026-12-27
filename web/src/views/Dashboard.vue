@@ -30,6 +30,7 @@ import {
   type TunnelState,
   tunnelState,
 } from '@/lib/egress'
+import { askPath } from '@/lib/probe'
 import { useLive } from '@/stores/live'
 
 const { t, n, locale } = useI18n()
@@ -319,35 +320,20 @@ const cpu = computed(() => {
   return { max: r(Math.max(...v)), now: r(v[v.length - 1] ?? 0) }
 })
 
-/** The router asks three sites for each of the two addresses, five seconds
- * for a site at most. A lost link gives no answer at all, and the button must not spin for ever. */
-const PROBE_LIMIT_MS = 60_000
-class ProbeTimeout extends Error {}
-
 async function checkPath() {
-  let timer = 0
   probing.value = true
   probedTunnel.value = tunnel.value
   probe.value = null
   probeError.value = null
-  try {
-    const answer = await Promise.race([
-      api.probe('example.com', tunnel.value === 'up' ? 'tunnel' : 'direct'),
-      new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new ProbeTimeout()), PROBE_LIMIT_MS)
-      }),
-    ])
+  const { answer, failure } = await askPath(
+    'example.com',
+    tunnel.value === 'up' ? 'tunnel' : 'direct',
+  )
+  if (answer) {
     probe.value = answer
     probedAt.value = new Date().toLocaleTimeString(locale.value)
-  } catch (e) {
-    if (e instanceof ProbeTimeout) probeError.value = { text: t('tiles.probeTimeout') }
-    else if (!(e instanceof ApiError)) probeError.value = { text: t('tiles.probeNoLink') }
-    // On 401 the panel leaves for the login screen, which says why.
-    else if (e.status !== 401) probeError.value = { text: t('tiles.probeServer'), tech: e.message }
-  } finally {
-    window.clearTimeout(timer)
-    probing.value = false
-  }
+  } else if (failure) probeError.value = { text: t(failure.key), tech: failure.tech }
+  probing.value = false
 }
 </script>
 

@@ -191,8 +191,45 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   addresses are asked for in the background, five seconds a site at most: the
   provider's once a minute as before (every ten seconds while nobody answers), the tunnel's every 15 seconds instead of
   with every update of the panel.
+- The internet screen follows the new mockups: one sentence says what is known
+  about the connection, the form has its fields side by side where there is
+  room, and with a draft waiting the present settings shrink to one line. The
+  form starts from the settings on the router, the draft included, so
+  reloading the page no longer empties it. After a rollback it shows the
+  settings the router went back to; what was typed and not yet saved stays.
+  Each field is followed by itself: only the ones changed by hand are sent, the
+  others keep up with the router, and a field changed in both places says so
+  before it is saved. PPPoE without a password is pointed out before saving.
+  PPPoE has the same choice of DNS servers as the automatic type, the
+  provider's or one's own.
+- `GET /network/wan/settings`: what is set for the uplink, the draft included,
+  as opposed to `GET /network/wan`, which is what the connection got.
+- `PUT /network/wan` takes `only`, the list of the fields being changed; the rest
+  stays as it is set. `GET /network/wan/settings` has `hasPassword`.
+- `PUT /network/wan`: a gateway or DNS servers left out of a static
+  configuration are now removed, where before the old ones silently stayed;
+  the same for DNS servers on PPPoE, and giving some there turns the
+  provider's off, as it always did on DHCP.
+- `POST /system/probe` answers with `directIP` as well: the address the outside
+  saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- A PPPoE or Wi-Fi password could be read in the error text when writing that
+  very setting failed. Failed commands no longer name passwords, in answers or
+  in the log.
+- "Check the path" on the internet screen called the path fine without any
+  answer from outside, with an empty address, and called a working connection
+  wrong while a tunnel was up. It now goes by the measured address, and says so
+  when that is not the address of the connection itself (another router in
+  front, or an address the provider shares).
+- The internet screen said that no connection leads to the internet when the
+  router merely had not answered the question.
+- With no connection leading to the internet the internet screen could not save
+  a draft at all: a PPPoE login could never be entered for the first time. The
+  draft now goes to the connection called `wan`, and without one the screen
+  says so instead of showing a form.
+- On a phone the bar that counts down to the rollback had an empty space of
+  half a screen between the question and its buttons.
 - **A subnet rule "through the tunnel" now sends the traffic through the
   tunnel** (#47). Until now it marked the packets and nothing routed the mark,
   so the traffic left by the uplink, and devices on the local network could

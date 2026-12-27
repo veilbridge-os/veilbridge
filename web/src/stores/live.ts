@@ -151,15 +151,18 @@ export async function refreshApply() {
 /** refreshStaged re-reads the draft from the device: after staging, after
  * discarding, after applying, and on mount. Both paths that can answer this
  * question describe the draft in the same words (M3.1a), so it does not
- * matter which one the operator's reload happened to take. */
-export async function refreshStaged() {
+ * matter which one the operator's reload happened to take. Says whether the
+ * device answered. */
+export async function refreshStaged(): Promise<boolean> {
   try {
     const out = await api.stagedChanges()
     staged.value = out.changes ?? []
+    return true
   } catch {
     // Keep the last known list. An unreachable device is announced by the
     // stream; blanking the draft here would suggest it went away, and it did
     // not — it is on the device.
+    return false
   }
 }
 

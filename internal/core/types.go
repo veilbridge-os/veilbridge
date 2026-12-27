@@ -188,6 +188,10 @@ type PathProbe struct {
 	OK bool `json:"ok"`
 	// Detail carries the egress IP, timing, and method used.
 	Detail string `json:"detail,omitempty"`
+	// DirectIP is the address the outside world saw on a request sent past the
+	// tunnel. Empty means nobody answered: "direct" above is then only the
+	// absence of a tunnel, not a proof that the uplink works.
+	DirectIP string `json:"directIP,omitempty"`
 }
 
 // NetworkInterface is one L3 interface as the platform's network daemon sees
@@ -258,17 +262,53 @@ const (
 type WANConfig struct {
 	// Interface is the logical name to reconfigure ("wan"). Empty means the
 	// interface WANInfo currently identifies as the uplink.
-	Interface string   `json:"interface,omitempty"`
-	Proto     WANProto `json:"proto"`
-	// Address/Netmask/Gateway are required for static, ignored otherwise.
+	Interface string `json:"interface,omitempty"`
+	// Only names the fields that are being changed. Everything else stays as it
+	// is set on the router at that moment, the draft included, whatever the
+	// request says about it: a form left open does not carry old values back.
+	// Without it the request is the whole configuration.
+	Only  []string `json:"only,omitempty" enum:"proto,address,netmask,gateway,dns,ownDNS,username,password"`
+	Proto WANProto `json:"proto,omitempty"`
+	// Address and Netmask are required for static, ignored otherwise. An empty
+	// Gateway on static removes the one that was set.
 	Address string `json:"address,omitempty"`
 	Netmask string `json:"netmask,omitempty"`
 	Gateway string `json:"gateway,omitempty"`
-	// DNS overrides the resolvers; empty leaves whatever the link provides.
+	// DNS overrides the resolvers; empty removes the ones that were set, which
+	// leaves the provider's on dhcp and pppoe.
 	DNS []string `json:"dns,omitempty"`
+	// OwnDNS says that the provider's servers are not wanted. With DNS given it
+	// goes without saying; with none it is accepted only where it is already so.
+	OwnDNS bool `json:"ownDNS,omitempty"`
 	// Username/Password are the PPPoE credentials.
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
+}
+
+// WANSettings is what is written down for the uplink, the draft included, as
+// opposed to WANStatus, which is what the connection got. A form starts here.
+type WANSettings struct {
+	// Interface is the connection these belong to; give it back in WANConfig.
+	Interface string `json:"interface"`
+	// Proto is as stored, and may be a type the panel cannot set.
+	Proto   WANProto `json:"proto"`
+	Address string   `json:"address,omitempty"`
+	Netmask string   `json:"netmask,omitempty"`
+	Gateway string   `json:"gateway,omitempty"`
+	DNS     []string `json:"dns,omitempty"`
+	// OwnDNS is false when only the provider's servers are used.
+	OwnDNS bool `json:"ownDNS"`
+	// Username is the PPPoE login. The password is never given back.
+	Username string `json:"username,omitempty"`
+	// HasPassword says that a PPPoE password is set, and nothing about it.
+	HasPassword bool `json:"hasPassword"`
+}
+
+// WANSettingsReader is implemented by platforms that can read them.
+type WANSettingsReader interface {
+	// WANSettings reads the named connection, or the uplink for an empty name.
+	// ErrNoWAN: it has no settings to change.
+	WANSettings(iface string) (WANSettings, error)
 }
 
 // ConfigChange is one staged edit, described the way the panel will show it

@@ -451,21 +451,32 @@ const en = {
   wan: {
     title: 'Internet',
     linkUp: 'connection is up',
-    linkDown: 'no connection',
     draftPending: 'draft: {n} changes | draft: {n} change | draft: {n} changes',
     probe: 'Check the path',
     probing: 'Checking…',
+    probeOwn:
+      'Path checked at {time}: the request left through “{iface}” and came back from {addr} — the address of the connection itself.',
+    probeShared:
+      'Path checked at {time}: the request got through, and the outside sees the address {addr}. Connection “{iface}” has a different one: usually there is another router in front of this one, or the provider shares one address between customers.',
+    probeAnyWay:
+      'Path checked at {time}: the request got through, and the outside sees the address {addr}. It is not the address of “{iface}”: the request may have left through the other connection.',
+    probeSilent:
+      'Path checked at {time}: the router asked three sites and none answered. It looks like this connection has no internet right now.',
+    probeChanged: 'The connection changed while the check was running: run it again.',
     // Facts, never a green tick: the proof is the address traffic came back
     // from (D-5, NFR-5).
-    probeVia:
-      'Path checked just now: the request left through “{iface}” and came back from {addr} — the address of the connection itself.',
-    probeMismatch:
-      'Path checked just now: the request was expected to leave directly, and came back from {addr} instead. Expected {expected}, got {actual}.',
-    probeFailed: 'The path check did not complete: {detail}',
     haveInternet: 'The internet works — through connection “{iface}”',
     noGateway: 'The connection is up, but there is no way out',
+    noAnswer: 'The connection is up, but the internet did not answer at {time}',
     noGatewayHint:
       'The device did get an address, but no gateway was assigned, so there is nowhere for traffic to go. This is usually the provider rather than your settings.',
+    noWayOut: 'no way out',
+    gatewayNone: 'not assigned',
+    unread: 'Could not find out about the connection',
+    unreadHint: 'The router did not answer this question. The panel asks again in a few seconds.',
+    staleTitle: 'Data from {time}',
+    staleHint:
+      'The panel is not answering — most likely the router is restarting. The values below are the last known ones and are not being updated.',
     none: 'No connection leads to the internet',
     noneHint:
       'This is how a first start looks, and so does an unplugged cable. Choose a connection type below and save a draft.',
@@ -498,15 +509,33 @@ const en = {
     password: 'Provider password',
     passwordHint:
       'Leave it empty to keep the current one. The device does not hand the password back, so the panel does not know it.',
+    noPassword:
+      'No password is given, and the router has none. PPPoE usually does not connect without one.',
+    moved: 'This field changed on the router while you were editing. It is now: {value}',
+    movedGone: 'This field was cleared on the router while you were editing.',
+    movedStop:
+      'The draft was not saved: fields you are editing changed on the router too. Compare them and save again.',
+    typeMoved:
+      'The draft was not saved: the connection type was changed on the router while you were editing. Check the form and save again.',
     uptime: 'Connection has been up',
     port: 'Port',
     settings: 'Connection settings',
     current: 'On the device right now',
-    currentWhileDraft:
-      'While the draft is unapplied, this block shows the previous settings unchanged: you need to see what you are leaving.',
     draftEmpty: 'draft is empty',
+    settingsUnread:
+      'Could not read the connection settings. The panel asks again in a few seconds.',
+    settingsOutdated:
+      'The settings could not be read again: the form may show the old ones. The panel asks again in a few seconds.',
+    settingsMissing:
+      'There is nothing to change here: the internet connection has no settings of its own on the router. That happens when a modem makes it, or when the connection “wan” was deleted. A connection can be created in LuCI.',
+    formAbout:
+      'The settings below are for connection “{form}”, while “{iface}” leads to the internet now.',
     save: 'Save draft',
     cancel: 'Cancel',
+    cancelOthers:
+      'The draft holds {n} more changes from other screens. The router drops the draft as a whole. | The draft holds {n} more change from other screens. The router drops the draft as a whole. | The draft holds {n} more changes from other screens. The router drops the draft as a whole.',
+    cancelAll: 'Discard everything',
+    keep: 'Keep it',
     onlyWayIn:
       'This connection is the only way to the panel. If the link goes away after applying, the settings come back by themselves in {sec} seconds.',
     onlyWayInBack:
@@ -521,12 +550,15 @@ const en = {
     badNetmask: 'The network mask is wrong: it is an address, not a mask',
     badGateway: 'The gateway is not an address',
     badResolver: 'This DNS server is not an address',
+    needResolver: 'Give at least one DNS server, or choose “From the provider”',
     needUsername: 'A login is required: PPPoE will not come up without one',
     refused: 'The device refused the draft',
     busyTitle: 'A previous change is still waiting for confirmation',
     busyHint:
-      'A new draft cannot be saved until you confirm the link is up, or until the settings come back by themselves. The form is locked and your values are kept.',
+      'A new draft cannot be saved until you confirm the link is up, or until the settings come back by themselves. The form is locked until then. If the settings come back, it shows the previous ones.',
+    locked: 'locked',
     saved: 'Draft saved — nothing has changed on the device yet',
+    nothingChanged: 'Nothing to change: the router already has these settings',
     dnsPlaceholder: '203.0.113.1',
   },
   wifi: {

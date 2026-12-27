@@ -609,6 +609,11 @@ function dismiss() {
     flex-direction: column;
     align-items: stretch;
   }
+  /* Stacked, the 320px of the row above become a height: a hole of half a
+     phone between the question and its two buttons. */
+  .vb-applybar__body {
+    flex: none;
+  }
   /* Two columns of six characters each is not a table, it is a puzzle: on a
      phone the name goes above the value, as in the accepted mockup. */
   .vb-applybar__diff,

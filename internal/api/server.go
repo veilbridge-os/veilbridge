@@ -300,6 +300,13 @@ func (s *Server) register() {
 		Errors: []int{http.StatusUnauthorized, http.StatusNotFound, http.StatusBadGateway, http.StatusNotImplemented},
 	}, s.getWAN)
 	huma.Register(s.api, huma.Operation{
+		OperationID: "getWANSettings", Method: http.MethodGet, Path: "/network/wan/settings",
+		Summary:     "What is set for the uplink, the draft included",
+		Description: "With nothing leading outside this is the connection called `wan`. 404 means there are no settings to change: no such connection, or one that a modem or a program made and that has none.",
+		Tags:        []string{"network"}, Middlewares: authed, Security: authSec,
+		Errors: []int{http.StatusUnauthorized, http.StatusNotFound, http.StatusBadGateway, http.StatusNotImplemented},
+	}, s.getWANSettings)
+	huma.Register(s.api, huma.Operation{
 		OperationID: "getLAN", Method: http.MethodGet, Path: "/network/lan",
 		Summary: "The local network, its address handout and its clients",
 		Tags:    []string{"network"}, Middlewares: authed, Security: authSec,
@@ -677,6 +684,23 @@ func (s *Server) listInterfaces(ctx context.Context, _ *struct{}) (*InterfacesOu
 		ifaces = []core.NetworkInterface{}
 	}
 	return &InterfacesOutput{Body: ifaces}, nil
+}
+
+func (s *Server) getWANSettings(_ context.Context, in *WANSettingsInput) (*WANSettingsOutput, error) {
+	reader, ok := s.adapter.Network().(core.WANSettingsReader)
+	if !ok {
+		return nil, huma.Error501NotImplemented("this platform cannot read the uplink's settings")
+	}
+	settings, err := reader.WANSettings(in.Interface)
+	switch {
+	case errors.Is(err, core.ErrNoWAN):
+		return nil, huma.Error404NotFound("no settings to change", err)
+	case errors.Is(err, core.ErrNotImplemented):
+		return nil, huma.Error501NotImplemented("read the uplink's settings", err)
+	case err != nil:
+		return nil, huma.Error502BadGateway("read the uplink's settings", err)
+	}
+	return &WANSettingsOutput{Body: settings}, nil
 }
 
 func (s *Server) getWAN(ctx context.Context, _ *struct{}) (*WANOutput, error) {

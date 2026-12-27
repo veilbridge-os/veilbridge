@@ -532,6 +532,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/network/wan/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What is set for the uplink, the draft included
+         * @description With nothing leading outside this is the connection called `wan`. 404 means there are no settings to change: no such connection, or one that a modem or a program made and that has none.
+         */
+        get: operations["getWANSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes": {
         parameters: {
             query?: never;
@@ -1422,6 +1442,7 @@ export interface components {
             readonly $schema?: string;
             actualVia: string;
             detail?: string;
+            directIP?: string;
             expectedVia: string;
             ok: boolean;
             target: string;
@@ -1772,7 +1793,26 @@ export interface components {
             gateway?: string;
             interface?: string;
             netmask?: string;
+            only?: ("proto" | "address" | "netmask" | "gateway" | "dns" | "ownDNS" | "username" | "password")[] | null;
+            ownDNS?: boolean;
             password?: string;
+            proto?: string;
+            username?: string;
+        };
+        WANSettings: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/WANSettings.json
+             */
+            readonly $schema?: string;
+            address?: string;
+            dns?: string[] | null;
+            gateway?: string;
+            hasPassword: boolean;
+            interface: string;
+            netmask?: string;
+            ownDNS: boolean;
             proto: string;
             username?: string;
         };
@@ -3367,6 +3407,83 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getWANSettings: {
+        parameters: {
+            query?: {
+                /** @description The connection to read; the uplink when left out. */
+                interface?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WANSettings"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

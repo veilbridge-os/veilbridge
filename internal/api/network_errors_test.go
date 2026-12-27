@@ -27,7 +27,10 @@ type failingNetwork struct {
 
 func (n failingNetwork) Interfaces() ([]core.NetworkInterface, error) { return nil, n.err }
 func (n failingNetwork) WANInfo() (core.WANStatus, error)             { return core.WANStatus{}, n.err }
-func (n failingNetwork) LANInfo() (core.LANStatus, error)             { return core.LANStatus{}, n.err }
+func (n failingNetwork) WANSettings(string) (core.WANSettings, error) {
+	return core.WANSettings{}, n.err
+}
+func (n failingNetwork) LANInfo() (core.LANStatus, error) { return core.LANStatus{}, n.err }
 func (n failingNetwork) StageLAN(core.LANConfig) ([]core.ConfigChange, error) {
 	return nil, n.err
 }
@@ -119,6 +122,10 @@ func TestNetworkErrorStatusesAreTheDocumentedOnes(t *testing.T) {
 		{"wan 404", "get", "/network/wan", nil, failingNetwork{err: core.ErrNoWAN}, 404},
 		{"wan 501", "get", "/network/wan", nil, failingNetwork{err: core.ErrNotImplemented}, 501},
 		{"wan 502", "get", "/network/wan", nil, failingNetwork{err: daemonDown}, 502},
+		{"wan settings 401", "get", "/network/wan/settings", nil, failingNetwork{}, 401},
+		{"wan settings 404", "get", "/network/wan/settings", nil, failingNetwork{err: core.ErrNoWAN}, 404},
+		{"wan settings 501", "get", "/network/wan/settings", nil, failingNetwork{err: core.ErrNotImplemented}, 501},
+		{"wan settings 502", "get", "/network/wan/settings", nil, failingNetwork{err: daemonDown}, 502},
 		{"lan 404", "get", "/network/lan", nil, failingNetwork{err: core.ErrNoLAN}, 404},
 		{"lan 501", "get", "/network/lan", nil, failingNetwork{err: core.ErrNotImplemented}, 501},
 		{"lan 502", "get", "/network/lan", nil, failingNetwork{err: daemonDown}, 502},
