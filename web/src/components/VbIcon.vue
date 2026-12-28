@@ -11,10 +11,12 @@ import {
   Aim,
   ArrowRight,
   Bottom,
+  Calendar,
   CircleCheck,
   Clock,
   Close,
   Connection,
+  CopyDocument,
   Cpu,
   Delete,
   Edit,
@@ -32,6 +34,7 @@ import {
   Operation,
   Paperclip,
   Plus,
+  Printer,
   Rank,
   RefreshLeft,
   Search,
@@ -41,20 +44,27 @@ import {
   SwitchButton,
   Top,
   User,
+  View,
   Warning,
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
 import { computed } from 'vue'
 import {
+  VbBan,
   VbBridge,
   VbCable,
+  VbDice,
   VbGlobe,
+  VbInfo,
   VbIPv6,
   VbPlug,
+  VbQR,
   VbSnow,
   VbUsb,
   VbWiFi,
+  VbWiFiMedium,
   VbWiFiOff,
+  VbWiFiWeak,
 } from './icons/custom'
 
 const props = defineProps<{ name: string; size?: 'sm' | 'md' | 'lg' | 'xl' }>()
@@ -99,16 +109,28 @@ const REGISTRY: Record<string, Component> = {
   route: Connection,
   // The guest network (#58): a person, as on the artboard.
   guest: User,
+  // Wi-Fi: a hidden password shown, copied, printed.
+  eye: View,
+  copy: CopyDocument,
+  print: Printer,
+  // Devices: internet on a schedule.
+  calendar: Calendar,
   // Ours: Element Plus has no counterpart.
   globe: VbGlobe,
   wifi: VbWiFi,
+  'wifi-medium': VbWiFiMedium,
+  'wifi-weak': VbWiFiWeak,
   'wifi-off': VbWiFiOff,
   cable: VbCable,
+  qr: VbQR,
+  dice: VbDice,
   plug: VbPlug,
   usb: VbUsb,
   snow: VbSnow,
   v6: VbIPv6,
   bridge: VbBridge,
+  ban: VbBan,
+  info: VbInfo,
 }
 
 // An unknown name is a mistake in the caller, not something to paper over with

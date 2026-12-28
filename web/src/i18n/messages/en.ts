@@ -608,6 +608,7 @@ const en = {
     readError:
       'Wi-Fi settings were not read: the router answered with an error. The rest of the panel works.',
     retry: 'Try again',
+    details: 'Details',
     hereCable: 'You are connected: cable',
     hereWiFi: 'You are connected: Wi-Fi {band} GHz',
     mainNet: 'Main network',
@@ -632,15 +633,19 @@ const en = {
     qrHasPassword: 'the code holds the password',
     radio: 'Radio',
     radioHint: 'how the network sounds on the air: channel and width',
-    noCountry:
-      'No country is set — on 5 GHz only channels 36–48 are available. Choose the country to open the others allowed there.',
+    noCountry: 'No country is set — on 5 GHz only channels 36–48 are available.',
+    noCountryText: 'Choose the country to open the others allowed there.',
     pickCountry: 'Choose the country',
     youHere: 'you are here',
     edit: 'Edit',
     off: 'off',
     choosing: 'choosing a channel…',
+    choosingHint:
+      'The router listens to the air and picks the freest channel — usually a few seconds. Devices come back by themselves.',
     radarNow: 'listening for radar',
     chanAuto: '{n} · chosen automatically',
+    chanLine: 'channel {n}',
+    chanLineAuto: 'channel {n} (auto)',
     stateUp: 'on the air',
     stateOff: 'off',
     stateDown: 'not on the air',
@@ -664,8 +669,9 @@ const en = {
     print: 'Print',
     accessTitle: 'Network name and password',
     confirmTitle: 'Change the Wi-Fi password?',
-    draftFirst:
-      'The apply bar holds unapplied changes: {n}. Apply or discard them first: the password changes on its own and is not undone automatically — undoing those changes would bring it back too.',
+    draftFirst: 'The apply bar holds unapplied changes ({n}).',
+    draftFirstText:
+      'Apply or discard them first: the password changes on its own and is not undone automatically — undoing those changes would bring it back too.',
     ssidHint: '{n} of 32 bytes: Latin letters take one byte, Cyrillic two (up to 16 letters).',
     newPassword: 'New password',
     keepPassword: 'leave empty to keep the current one',
@@ -687,10 +693,12 @@ const en = {
     back: 'Back',
     apply: 'Change',
     applyDisconnect: 'Change and disconnect everyone',
-    whoSelf:
-      'Every device on this network will be disconnected ({count}) — this one too: you are on Wi-Fi {band} GHz. The panel will go away. Join the network with the new password and open the panel again.',
-    whoAll:
-      'Every device on this network will be disconnected ({count}). Join them again with the new password: point a camera at the QR code or type it in.',
+    whoSelf: 'Every device on this network will be disconnected ({count}) — this one too.',
+    whoSelfText:
+      'You are on Wi-Fi {band} GHz. The panel will go away. Join the network with the new password and open the panel again.',
+    whoAll: 'Every device on this network will be disconnected ({count}).',
+    whoAllText:
+      'Join them again with the new password: point a camera at the QR code or type it in.',
     whoNobody: 'Nobody is connected to this network right now.',
     whoCable: 'You are on a cable — the panel stays open, and it will show who has come back.',
     noUndo:
@@ -701,16 +709,19 @@ const en = {
     refusedBusy: 'A change is waiting for confirmation: confirm or undo it first.',
     bandOn: 'Band on',
     autoRecommended: 'Automatically (recommended)',
-    chanRadar: '{n} — listens for radar first, about a minute without Wi-Fi',
+    chanRadar: 'listens for radar first, about a minute without Wi-Fi',
     widthHint:
       'Wider is faster close to the router; narrower reaches further and neighbours get in the way less.',
     widthHint24: 'In a block of flats 20 MHz usually works better than 40.',
-    radarHint:
-      'On this channel the router must first make sure there is no radar nearby: this band is silent for about a minute. If a radar appears later, the router moves to another channel by itself.',
-    lastOffSelf:
-      'You are on Wi-Fi and will lose the connection to the router — there will be nothing to confirm the change from, so it will be undone by itself after the confirmation window. To switch Wi-Fi off completely, connect with a cable.',
-    radioSelf:
-      'You are on Wi-Fi {band} GHz. After applying, the connection drops for a few seconds. If your device does not come back by itself, join again and confirm within the window, or the settings come back.',
+    radarHint: 'On this channel the router must first make sure there is no radar nearby.',
+    radarHintText:
+      'This band is silent for about a minute. If a radar appears later, the router moves to another channel by itself.',
+    lastOffSelf: 'You are on Wi-Fi and will lose the connection to the router.',
+    lastOffSelfText:
+      'There will be nothing to confirm the change from, so it will be undone by itself after the confirmation window. To switch Wi-Fi off completely, connect with a cable.',
+    radioSelf: 'You are on Wi-Fi {band} GHz.',
+    radioSelfText:
+      'After applying, the connection drops for a few seconds. If your device does not come back by itself, join again and confirm within the window, or the settings come back.',
     radioOthers: 'Devices on {band} GHz will drop for a few seconds and come back by themselves.',
     toDraft: 'To the draft',
     auto: 'automatically',
@@ -720,10 +731,10 @@ const en = {
       'Each country allows its own channels and power. Choose the one where the router is.',
     countryRestart:
       'Wi-Fi restarts on both bands — the connection drops for a few seconds. The change goes through the apply bar with confirmation.',
-    whoSelfOne:
-      'This device will be disconnected: you are on Wi-Fi {band} GHz. The panel will go away. Join the network with the new password and open the panel again.',
-    whoAllOne:
-      'The device on this network will be disconnected. Join it again with the new password: point a camera at the QR code or type it in.',
+    whoSelfOne: 'This device will be disconnected.',
+    whoAllOne: 'The device on this network will be disconnected.',
+    whoAllOneText:
+      'Join it again with the new password: point a camera at the QR code or type it in.',
     // The guest network (#58), artboard Wifi-Guest.
     guestTitle: 'Guest network',
     guestNoneTag: 'none',
@@ -900,6 +911,8 @@ const en = {
       'New means you have not marked it yet. Give it a name or mark it as known, and the mark goes away.',
     knowAllNew: 'I know all the new ones',
     search: 'Name, address or MAC address',
+    orderLabel: 'Order',
+    filterLabel: 'Show',
     sortNew: 'New first',
     sortName: 'By name',
     all: 'All {n}',
@@ -938,13 +951,14 @@ const en = {
     schedNoSync: "the router's clock is not checked",
     schedule: 'Internet schedule…',
     scheduleEdit: 'Change the schedule…',
-    schedTitle: 'Internet schedule: {name}',
+    schedTitle: 'Internet schedule',
     schedDays: 'Internet off on',
     schedFromTo: 'From — to',
     schedNextMorning: 'until {to} the next morning',
     schedClockOk: 'Router time: {now}, time zone {tz}. The clock is checked against the internet.',
-    schedClockNo:
-      "The router's clock is not checked against the internet yet. The schedule acts on it — it now reads {now} ({tz}). After a restart without internet it can be behind.",
+    schedClockNo: "The router's clock is not checked against the internet yet.",
+    schedClockNoText:
+      'The schedule acts on it — it now reads {now} ({tz}). After a restart without internet it can be behind.',
     schedHint:
       'Days are the evenings a window starts on: Friday 22:00 → Saturday 07:00. Outside the window the device has internet. Inside the home network it always sees other devices.',
     schedPrivate:
@@ -964,7 +978,7 @@ const en = {
     },
     inetOff: 'Turn off internet…',
     inetOn: 'Turn internet back on',
-    blockTitle: 'Turn off internet for {name}?',
+    blockTitle: 'Turn off internet',
     blockBoundary:
       'The device will not reach the internet through the router. Inside your home network it still sees other devices: the switch connects them, and the router does not see that traffic.',
     blockHere:
@@ -973,7 +987,7 @@ const en = {
       'This device uses a private address and may change it. If it does, it comes back as a new device with internet: the block stays on the old address.',
     blockApplyHint:
       'The change goes to the apply bar. Nothing happens until you apply it, and if you do not confirm it the router puts the internet back by itself.',
-    blockConfirm: 'Turn off internet',
+    blockConfirm: 'Turn off — to the draft',
     dInternet: 'Internet',
     dInternetOn: 'on',
     dInternetOff: 'turned off in the panel',

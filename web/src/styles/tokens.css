@@ -558,6 +558,30 @@ small {
   font-weight: 400;
 }
 
+/* A screen that could not be read: what happened, the way out, and the
+   device's own words folded under them (artboards States-*). */
+.vb-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+.vb-failed details {
+  width: 100%;
+  padding-top: 12px;
+  border-top: 1px solid var(--vb-border);
+  color: var(--vb-muted);
+  font-size: 12px;
+}
+.vb-failed summary {
+  cursor: pointer;
+}
+.vb-failed code {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
 /* Element Plus positions a field's error absolutely, under the field. Every
    refusal in this panel is two lines — our sentence and the device's own
    words — so an absolute error lies over whatever comes next: the next

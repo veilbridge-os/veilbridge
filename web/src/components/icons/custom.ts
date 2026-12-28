@@ -1,7 +1,7 @@
-// The nine icons Element Plus does not have (M2.9).
+// The icons Element Plus does not have (M2.9).
 //
 // Everything else in the panel now uses @element-plus/icons-vue, exactly as
-// the accepted artboards do. These nine have no counterpart there — a globe,
+// the accepted artboards do. These have no counterpart there — a globe,
 // the Wi-Fi states, a cable, a plug, USB, the "freeze" mark, the IPv6 mark and
 // the brand glyph — so they stay ours, drawn to the same optical weight the
 // artboards use (a 1.25 stroke on a 20 grid is the 64/1024 of Element Plus's
@@ -29,6 +29,11 @@ function strokeIcon(name: string, body: string) {
   })
 }
 
+export const VbBan = strokeIcon(
+  'VbBan',
+  '<circle cx="10" cy="10" r="7.5"></circle><path d="M4.7 4.7l10.6 10.6"></path>',
+)
+
 export const VbBridge = strokeIcon(
   'VbBridge',
   '<path d="M2.5 15h15M4.6 15v-3.4a5.4 5.4 0 0 1 10.8 0V15M10 15V9.4M7.2 15v-4.4M12.8 15v-4.4"></path>',
@@ -49,11 +54,26 @@ export const VbPlug = strokeIcon(
   '<path d="M7 2.8v4.4M13 2.8v4.4M4.6 7.2h10.8v2.6a5.4 5.4 0 0 1-5.4 5.4 5.4 5.4 0 0 1-5.4-5.4z"></path><path d="M10 15.2v2.4"></path>',
 )
 
+export const VbDice = strokeIcon(
+  'VbDice',
+  '<rect x="3.5" y="3.5" width="13" height="13" rx="2.5"></rect><circle cx="7.3" cy="7.3" r=".9" fill="currentColor"></circle><circle cx="12.7" cy="12.7" r=".9" fill="currentColor"></circle><circle cx="10" cy="10" r=".9" fill="currentColor"></circle>',
+)
+
+export const VbQR = strokeIcon(
+  'VbQR',
+  '<rect x="3" y="3" width="5" height="5" rx=".6"></rect><rect x="12" y="3" width="5" height="5" rx=".6"></rect><rect x="3" y="12" width="5" height="5" rx=".6"></rect><path d="M12 12h2v2M16 12v1M12 16h1M15 15h2v2h-2z"></path>',
+)
+
 export const VbSnow = strokeIcon('VbSnow', '<path d="M10 3v14M4 6.5l12 7M16 6.5l-12 7"></path>')
 
 export const VbUsb = strokeIcon(
   'VbUsb',
   '<path d="M10 17.5V4.5"></path><path d="M7.2 7.3L10 4.5l2.8 2.8"></path><path d="M10 12.4l3.6-2.2v-2M10 14.2L6.4 12v-1.6"></path><circle cx="13.6" cy="7.6" r="1.2"></circle><rect x="5.2" y="9" width="2.4" height="2.4" rx=".4"></rect>',
+)
+
+export const VbInfo = strokeIcon(
+  'VbInfo',
+  '<circle cx="10" cy="10" r="7.5"></circle><path d="M10 9v5"></path><circle cx="10" cy="6.3" r=".6" fill="currentColor"></circle>',
 )
 
 export const VbIPv6 = strokeIcon(
@@ -64,6 +84,17 @@ export const VbIPv6 = strokeIcon(
 export const VbWiFi = strokeIcon(
   'VbWiFi',
   '<path d="M2.6 8.2a11 11 0 0 1 14.8 0M5.6 11.4a6.6 6.6 0 0 1 8.8 0"></path><circle cx="10" cy="15.2" r="1.2"></circle>',
+)
+
+// The strength of the signal: the arcs it does not reach are pale.
+export const VbWiFiMedium = strokeIcon(
+  'VbWiFiMedium',
+  '<path d="M5.5 10.8a6.3 6.3 0 0 1 9 0M8 13.5a2.8 2.8 0 0 1 4 0"></path><circle cx="10" cy="15.8" r=".7" fill="currentColor"></circle><path d="M3 8a10 10 0 0 1 14 0" opacity=".3"></path>',
+)
+
+export const VbWiFiWeak = strokeIcon(
+  'VbWiFiWeak',
+  '<path d="M8 13.5a2.8 2.8 0 0 1 4 0"></path><circle cx="10" cy="15.8" r=".7" fill="currentColor"></circle><path d="M3 8a10 10 0 0 1 14 0M5.5 10.8a6.3 6.3 0 0 1 9 0" opacity=".3"></path>',
 )
 
 export const VbWiFiOff = strokeIcon(
