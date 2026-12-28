@@ -19,6 +19,7 @@ import {
   type RoutesStatus,
   type StaticRoute,
 } from '@/api/client'
+import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
 import { refreshStaged, submitDraft, useLive } from '@/stores/live'
@@ -164,7 +165,7 @@ const BAD: Record<Field, () => string> = {
 const clashed = ref(false)
 
 /** place puts a refusal at the field the device named (#28), as this panel's
- * sentence followed by the device's own words. False when it named none. */
+ * sentence and, on the next line, the device's own words. False when it named none. */
 function place(e: unknown, into: Record<string, string>): boolean {
   if (!(e instanceof ApiError)) return false
   const field = (Object.keys(BAD) as Field[]).find((f) => e.fields[f])
@@ -172,7 +173,7 @@ function place(e: unknown, into: Record<string, string>): boolean {
   const said = e.fields[field] ?? ''
   clashed.value = field === 'target' && /already/.test(said)
   const human = clashed.value ? t('rt.bad.clash') : BAD[field]()
-  into[field] = `${human} — ${t('rt.deviceSaid', { detail: said })}`
+  into[field] = `${human}\n${t('rt.deviceSaid', { detail: said })}`
   return true
 }
 
@@ -341,23 +342,30 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
     </el-card>
 
     <el-card v-else-if="unsupported" shadow="never">
-      <el-empty :description="t('rt.unsupported')">
-        <p class="vb-rt__hint">{{ t('rt.unsupportedHint') }}</p>
-      </el-empty>
+      <div class="vb-empty">
+        <VbIcon name="path" size="xl" />
+        <strong>{{ t('rt.unsupported') }}</strong>
+        <p>{{ t('rt.unsupportedHint') }}</p>
+      </div>
     </el-card>
 
     <el-card v-else-if="!st" shadow="never">
-      <el-empty :description="loadError || t('shell.offline')" />
+      <div class="vb-empty">
+        <VbIcon name="alert" size="xl" />
+        <p>{{ loadError || t('shell.offline') }}</p>
+      </div>
     </el-card>
 
     <template v-else>
-      <el-alert v-if="busy" type="warning" :closable="false" show-icon :title="t('rt.busyTitle')" :description="t('rt.busyHint')" />
+      <el-alert v-if="busy" type="warning" :closable="false" show-icon :title="t('rt.busyTitle')" :description="t('rt.busyHint')">
+        <template #icon><VbIcon name="clock" size="sm" /></template>
+      </el-alert>
       <el-alert v-if="listError" type="error" :closable="false" show-icon :title="t('rt.refused')" :description="listError" />
 
       <el-card shadow="never">
-        <template #header>
+        <template v-if="routes.length" #header>
           <div class="vb-rt__cardhead">
-            <VbIcon name="route" class="vb-rt__muted" />
+            <VbIcon name="path" class="vb-rt__muted" />
             <strong>{{ t('rt.listTitle') }}</strong>
             <span class="vb-rt__spacer" />
             <el-button size="small" :disabled="busy" @click="openDialog()">
@@ -366,10 +374,10 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           </div>
         </template>
 
-        <div v-if="!routes.length" class="vb-rt__empty">
-          <VbIcon name="route" size="xl" class="vb-rt__muted" />
+        <div v-if="!routes.length" class="vb-empty">
+          <VbIcon name="path" size="xl" />
           <strong>{{ t('rt.emptyTitle') }}</strong>
-          <p class="vb-rt__muted">{{ t('rt.empty') }}</p>
+          <p>{{ t('rt.empty') }}</p>
           <el-button type="primary" :disabled="busy" @click="openDialog()">
             <VbIcon name="plus" size="sm" class="vb-rt__btnico" />{{ t('rt.add') }}
           </el-button>
@@ -379,7 +387,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           <div class="vb-rt__row vb-rt__row--th" role="row">
             <span />
             <span>{{ t('rt.colState') }}</span>
-            <span>{{ t('rt.colTarget') }}</span>
+            <span><span class="vb-rt__full">{{ t('rt.colTarget') }}</span><span class="vb-rt__tight">{{ t('rt.colRoute') }}</span></span>
             <span>{{ t('rt.colGateway') }}</span>
             <span>{{ t('rt.colIface') }}</span>
             <span>{{ t('rt.colMetric') }}</span>
@@ -405,6 +413,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
             </span>
             <span class="vb-rt__cell--state">
               <el-tag size="small" :type="STATE_TAG[stateOf(r)]">{{ STATE_WORD[stateOf(r)]() }}</el-tag>
+              <el-tag v-if="r.family === 'ipv6'" size="small" type="info" class="vb-rt__phone">{{ t('rt.v6') }}</el-tag>
             </span>
             <span class="vb-rt__cell--target">
               <span class="vb-mono vb-rt__dest">{{ splitPrefix(r.target)[0] }}<wbr />{{ splitPrefix(r.target)[1] }}</span>
@@ -426,7 +435,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
             <span class="vb-rt__cell--metric vb-mono">{{ r.metric ?? 0 }}</span>
             <span class="vb-rt__cell--name">
               <strong v-if="r.name">{{ r.name }}</strong>
-              <span v-if="r.family === 'ipv6'" class="vb-rt__muted">{{ t('rt.v6') }}</span>
+              <span v-if="r.family === 'ipv6'" class="vb-rt__muted vb-rt__nophone">{{ t('rt.v6') }}</span>
               <span v-if="stateOf(r) === 'bad'" class="vb-rt__why">
                 <VbIcon name="alert" size="sm" /><span>{{ whyNot(r) }}</span>
               </span>
@@ -464,36 +473,36 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       width="min(560px, calc(100vw - 24px))"
     >
       <el-form label-position="top" class="vb-rt__form">
-        <el-form-item :label="t('rt.kind')">
+        <VbField :label="t('rt.kind')">
           <el-radio-group v-model="form.kind">
             <el-radio-button value="net">{{ t('rt.kindNet') }}</el-radio-button>
             <el-radio-button value="host">{{ t('rt.kindHost') }}</el-radio-button>
           </el-radio-group>
-        </el-form-item>
+        </VbField>
         <div v-if="form.kind === 'net'" class="vb-rt__grid">
-          <el-form-item :label="t('rt.netAddress')" :error="errors.target">
+          <VbField :label="t('rt.netAddress')" :error="errors.target">
             <el-input v-model="form.address" class="vb-mono" placeholder="10.8.0.0" />
-          </el-form-item>
-          <el-form-item :label="t('rt.mask')">
-            <el-select v-model="form.bits" class="vb-rt__wide">
+          </VbField>
+          <VbField :label="t('rt.mask')" :class="{ 'is-error': !!errors.target }">
+            <el-select v-model="form.bits" class="vb-rt__wide vb-mono">
               <el-option v-for="m in MASKS" :key="m.bits" :value="m.bits" :label="`${m.dotted} /${m.bits}`" />
             </el-select>
-          </el-form-item>
+          </VbField>
         </div>
-        <el-form-item v-else :label="t('rt.hostAddress')" :error="errors.target">
+        <VbField v-else :label="t('rt.hostAddress')" :error="errors.target">
           <el-input v-model="form.address" class="vb-mono" placeholder="10.20.5.17" />
           <div class="vb-rt__hint">{{ t('rt.hostHint') }}</div>
-        </el-form-item>
+        </VbField>
         <div v-if="form.kind === 'net' && !errors.target" class="vb-rt__hint vb-rt__under">{{ t('rt.netHint') }}</div>
         <el-button v-if="clashed" type="primary" size="small" class="vb-rt__fix" :loading="saving" @click="useNextMetric">
           {{ t('rt.setMetric', { n: nextMetric }) }}
         </el-button>
 
-        <el-form-item :label="t('rt.gateway')" :error="errors.gateway">
+        <VbField :label="t('rt.gateway')" :error="errors.gateway">
           <el-input v-model="form.gateway" class="vb-mono" placeholder="192.168.1.2" />
           <div v-if="!errors.gateway" class="vb-rt__hint">{{ t('rt.gatewayHint') }}</div>
-        </el-form-item>
-        <el-form-item :label="t('rt.iface')" :error="errors.interface">
+        </VbField>
+        <VbField :label="t('rt.iface')" :error="errors.interface">
           <el-select v-model="form.iface" class="vb-rt__wide">
             <el-option :value="AUTO" :label="t('rt.ifaceAuto')" />
             <el-option
@@ -503,20 +512,20 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
               :label="ifaceCode(i.name) ? `${ifaceWord(i.name)} · ${i.name}` : i.name"
             />
           </el-select>
-        </el-form-item>
-        <el-button v-if="!advanced" text size="small" class="vb-rt__more" @click="advanced = true">
-          {{ t('rt.advanced') }}<VbIcon name="down" size="sm" />
+        </VbField>
+        <el-button v-if="!advanced" size="small" class="vb-rt__more" @click="advanced = true">
+          {{ t('rt.advanced') }}<VbIcon name="more" size="sm" class="vb-rt__after" />
         </el-button>
-        <el-form-item v-else :label="t('rt.metric')" :error="errors.metric">
+        <VbField v-else :label="t('rt.metric')" :error="errors.metric">
           <el-input-number v-model="form.metric" :min="0" :max="65535" controls-position="right" />
           <div class="vb-rt__hint">{{ t('rt.metricHint') }}</div>
-        </el-form-item>
-        <el-form-item :label="t('rt.name')" :error="errors.name">
+        </VbField>
+        <VbField :label="t('rt.name')" :error="errors.name">
           <el-input v-model="form.name" />
-        </el-form-item>
-        <el-form-item>
+        </VbField>
+        <VbField>
           <el-switch v-model="form.enabled" :active-text="t('rt.on')" />
-        </el-form-item>
+        </VbField>
       </el-form>
       <el-alert v-if="formError" type="error" :closable="false" show-icon :title="t('rt.refused')" :description="formError" />
       <template #footer>
@@ -533,8 +542,8 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       <template v-if="hiddenRoute">
         <p class="vb-rt__line">
           <el-tag size="small" :type="STATE_TAG[stateOf(hiddenRoute)]">{{ STATE_WORD[stateOf(hiddenRoute)]() }}</el-tag>
-          <span class="vb-mono">{{ hiddenRoute.target }}</span>
-          <span v-if="hiddenRoute.gateway">{{ t('rt.via', { gw: hiddenRoute.gateway }) }}</span>
+          <span class="vb-mono vb-rt__dest">{{ hiddenRoute.target }}</span>
+          <span v-if="hiddenRoute.gateway">{{ t('rt.via', { gw: '' }) }}<span class="vb-mono">{{ hiddenRoute.gateway }}</span></span>
         </p>
         <el-alert type="warning" :closable="false" show-icon :title="t('rt.hiddenPanel', { list: hiddenText(hiddenRoute) })" />
         <p class="vb-rt__hint">{{ t('rt.hiddenPanelHint') }}</p>
@@ -565,8 +574,8 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
   margin: 0;
   font-size: 22px;
 }
-.vb-rt__intro {
-  margin: -6px 0 0;
+.vb-rt__intro.vb-rt__intro {
+  margin: -8px 0 0;
 }
 .vb-rt__spacer {
   flex: 1 1 auto;
@@ -581,13 +590,20 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
   margin-right: 8px;
 }
 .vb-rt__hint {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 18px;
   color: var(--el-text-color-secondary);
 }
+.vb-rt__list + .vb-rt__hint,
+.el-alert + .vb-rt__hint {
+  margin-top: 12px;
+}
+.vb-rt__after {
+  margin-left: 8px;
+}
 .vb-rt__under {
-  margin: -12px 0 12px;
+  margin: -12px 0 16px;
 }
 .vb-rt__muted {
   color: var(--vb-muted);
@@ -600,22 +616,10 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-rt__nowrap {
   white-space: nowrap;
 }
-.vb-rt__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 18px 12px;
-  text-align: center;
-}
-.vb-rt__empty p {
-  max-width: 520px;
-  margin: 0 0 6px;
-}
 .vb-rt__why,
 .vb-rt__cond {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: flex-start;
   margin-top: 4px;
   font-size: 12px;
@@ -633,7 +637,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 }
 .vb-rt__line {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
   flex-wrap: wrap;
   margin: 0 0 12px;
@@ -653,11 +657,20 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
   display: grid;
   /* Fixed widths where content varies per row: every row is its own grid, and
      an `auto` column there sizes itself per row, so headers drift off. */
-  grid-template-columns: 48px 150px minmax(130px, 1fr) minmax(130px, 1fr) minmax(140px, 1fr) 64px minmax(160px, 1.6fr) 84px;
+  grid-template-columns: 40px 128px minmax(150px, 1fr) minmax(150px, 1fr) minmax(130px, 1fr) 80px minmax(170px, 1.5fr) 72px;
   align-items: center;
-  gap: 8px 14px;
+  gap: 2px 16px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
+}
+/* An IPv6 address is up to 39 characters of monospace: it wraps inside its
+   cell instead of running over the next one. */
+.vb-rt__row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vb-rt__row:last-child {
+  border-bottom: 0;
 }
 .vb-rt__row--th {
   font-size: 12px;
@@ -672,45 +685,36 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-rt__row.is-v6 {
   background: var(--el-fill-color-light);
 }
+.vb-rt__row strong {
+  font-weight: 600;
+}
 .vb-rt__dest {
   font-size: 14px;
   font-weight: 500;
 }
-.vb-rt__cell--target {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.vb-rt__where {
-  display: none;
-}
-/* An IPv6 address is up to 39 characters of monospace: it wraps inside its
-   cell instead of running over the next one. */
 .vb-rt__cell--target,
-.vb-rt__cell--gw,
-.vb-rt__cell--name,
-.vb-rt__where {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .vb-rt__cell--name {
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  gap: 2px;
+}
+.vb-rt__where,
+.vb-rt__tight,
+.vb-rt__phone.vb-rt__phone,
+.vb-rt__actlabel {
+  display: none;
 }
 .vb-rt__cell--state {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 4px 8px;
 }
 .vb-rt__acts {
   display: flex;
   justify-content: flex-end;
-  white-space: nowrap;
 }
-.vb-rt__actlabel {
-  display: none;
+.vb-rt__acts .el-button + .el-button {
+  margin-left: 0;
 }
 .vb-rt__actions {
   display: flex;
@@ -719,78 +723,118 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-rt__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
+  gap: 0 20px;
+}
+/* A refusal about the network is about the address and the mask together. */
+.vb-rt__grid :deep(.vb-field__said) {
+  flex-shrink: 0;
+  width: calc(200% + 20px);
 }
 .vb-rt__wide {
   width: 100%;
 }
 .vb-rt__more {
-  margin: -8px 0 12px;
+  margin: 0 0 16px;
 }
 .vb-rt__fix {
-  margin: -6px 0 16px;
+  margin: -8px 0 16px;
 }
 
 /* Less room than the full table needs: gateway, connection and metric fold
-   into one line under the destination; their own columns go away, headers
-   included. The room is the list's, not the window's: the menu beside it
-   takes its share. 1036px is the full row at its narrowest: the column
-   minimums (906), seven gaps (98) and the padding (32). */
-@container (width < 1036px) {
+   into one line under the destination, and the name under them; their own
+   columns go away, headers included. The room is the list's, not the
+   window's: the menu beside it takes its share. 1064px is the full row at
+   its narrowest: the columns (920), seven gaps (112) and the padding (32). */
+@container (width < 1064px) {
   .vb-rt__row {
-    grid-template-columns: 48px 150px minmax(0, 1.2fr) minmax(0, 1fr) 84px;
+    grid-template-columns: 40px 128px minmax(0, 1fr) 72px;
   }
-  .vb-rt__row > :nth-child(n + 4):nth-child(-n + 6) {
+  .vb-rt__row > :nth-child(n + 4):nth-child(-n + 6),
+  .vb-rt__row--th > :nth-child(7),
+  .vb-rt__full {
     display: none;
   }
   .vb-rt__where {
     display: block;
+  }
+  .vb-rt__tight {
+    display: inline;
+  }
+  .vb-rt__cell--switch,
+  .vb-rt__cell--state {
+    grid-row: 1 / span 2;
+  }
+  .vb-rt__cell--name {
+    grid-area: 2 / 3;
+  }
+  .vb-rt__acts {
+    grid-area: 1 / 4 / span 2;
   }
 }
 
 /* A phone: every route becomes a card, and actions get their words back. */
 @media (width <= 700px) {
   .vb-rt__list {
-    gap: 10px;
+    gap: 12px;
     margin: 0;
+    font-size: 14px;
   }
-  .vb-rt__list .vb-rt__row.vb-rt__row--th {
+  .vb-rt__list .vb-rt__row.vb-rt__row--th,
+  .vb-rt__nophone {
     display: none;
   }
-  .vb-rt__row {
+  .vb-rt__phone.vb-rt__phone {
+    display: inline-flex;
+  }
+  .vb-rt__list .vb-rt__row {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 10px;
-    padding: 12px 14px;
-    border: 1px solid var(--el-border-color-light);
-    border-radius: 10px;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--vb-border);
+    border-radius: 12px;
   }
-  .vb-rt__row > * {
-    grid-row: auto !important;
-    grid-column: auto !important;
-  }
-  .vb-rt__row > :not(.vb-rt__cell--switch, .vb-rt__cell--state) {
-    flex: 0 0 100%;
+  .vb-rt__row.is-off {
+    background: var(--vb-surface-2);
   }
   .vb-rt__cell--state {
+    flex: 1 1 0;
     order: -1;
   }
-  .vb-rt__cell--switch {
-    order: 0;
-    margin-left: auto;
+  .vb-rt__cell--target,
+  .vb-rt__cell--name,
+  .vb-rt__acts {
+    flex: 0 0 100%;
   }
-  .vb-rt__row > :nth-child(n + 3) {
-    order: 1;
+  .vb-rt__cell--target,
+  .vb-rt__cell--name {
+    gap: 8px;
+  }
+  .vb-rt__cell--name:not(:has(strong, .vb-rt__why, .vb-rt__cond, .vb-rt__hint)),
+  .vb-rt__acts:empty,
+  .is-v6 .vb-rt__cell--switch {
+    display: none;
+  }
+  .vb-rt__why,
+  .vb-rt__cond,
+  .vb-rt__cell--name .vb-rt__hint {
+    margin: 0;
   }
   .vb-rt__acts {
-    order: 9;
-    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .vb-rt__acts .el-button.el-button--small.is-text {
+    padding: 0 12px;
+    border: 1px solid var(--vb-border-strong);
   }
   .vb-rt__actlabel {
     display: inline;
   }
   .vb-rt__grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .vb-rt__grid :deep(.vb-field__said) {
+    width: 100%;
   }
 }
 </style>

@@ -9,7 +9,9 @@
 // product ends up teaching two vocabularies for one thing.
 import {
   Aim,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Bottom,
   Calendar,
   CircleCheck,
@@ -35,7 +37,6 @@ import {
   Paperclip,
   Plus,
   Printer,
-  Rank,
   RefreshLeft,
   Search,
   Setting,
@@ -54,11 +55,15 @@ import {
   VbBridge,
   VbCable,
   VbDice,
+  VbForward,
   VbGlobe,
+  VbGrip,
   VbInfo,
   VbIPv6,
+  VbPath,
   VbPlug,
   VbQR,
+  VbShield,
   VbSnow,
   VbUsb,
   VbWiFi,
@@ -101,10 +106,13 @@ const REGISTRY: Record<string, Component> = {
   // The firewall screen (#36): the section, a drag handle, the two arrows of a
   // move, and "change" — the pen is already "draft".
   filter: Filter,
-  grip: Rank,
+  grip: VbGrip,
   up: Top,
   down: Bottom,
   edit: Edit,
+  // Something folded: there is more under it, there is less to see.
+  more: ArrowDown,
+  less: ArrowUp,
   // Static routes (#48): a path between two points.
   route: Connection,
   // The guest network (#58): a person, as on the artboard.
@@ -130,6 +138,9 @@ const REGISTRY: Record<string, Component> = {
   v6: VbIPv6,
   bridge: VbBridge,
   ban: VbBan,
+  shield: VbShield,
+  forward: VbForward,
+  path: VbPath,
   info: VbInfo,
 }
 

@@ -582,6 +582,29 @@ small {
   overflow-wrap: anywhere;
 }
 
+/* Nothing to list, or nothing this device can tell: a pale mark, what it is,
+   and what to do about it (artboards States-*). */
+.vb-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  padding: 32px 12px;
+  text-align: center;
+}
+.vb-empty .vb-ico.vb-ico--xl {
+  font-size: 40px;
+  color: var(--vb-muted);
+}
+.vb-empty strong {
+  font-weight: 600;
+}
+.vb-empty p {
+  max-width: 480px;
+  margin: 0 0 4px;
+  color: var(--vb-muted);
+}
+
 /* Element Plus positions a field's error absolutely, under the field. Every
    refusal in this panel is two lines — our sentence and the device's own
    words — so an absolute error lies over whatever comes next: the next

@@ -21,6 +21,7 @@ import {
   type LANStatus,
   type ReservedAddress,
 } from '@/api/client'
+import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
 import { useDuration } from '@/lib/duration'
@@ -286,14 +287,14 @@ const REFUSED: Record<RefusedField, () => string> = {
 }
 
 /** place puts a refusal at the first of `shown` it names, or returns false.
- * The field gets this panel's sentence in the interface language, then the
- * device's own words: they are English (a daemon has no locale) but carry the
+ * The field gets this panel's sentence in the interface language and, on the
+ * next line, the device's own words: they are English (a daemon has no locale) but carry the
  * specifics — which address, which network. */
 function place(e: unknown, shown: RefusedField[], into: Record<string, string>): boolean {
   if (!(e instanceof ApiError)) return false
   const field = shown.find((f) => e.fields[f])
   if (!field) return false
-  into[field] = `${REFUSED[field]()} — ${t('lan.deviceSaid', { detail: e.fields[field] })}`
+  into[field] = `${REFUSED[field]()}\n${t('lan.deviceSaid', { detail: e.fields[field] })}`
   return true
 }
 
@@ -426,20 +427,42 @@ async function discard(event: MouseEvent) {
     <!-- 2. This platform cannot answer. A limitation of our code, said as
          one: it must not be dressed up as a fact about the hardware (D-20). -->
     <el-card v-else-if="unsupported" shadow="never">
-      <el-empty :description="t('lan.unsupported')">
-        <p class="vb-lan__hint">{{ t('lan.unsupportedHint') }}</p>
-      </el-empty>
+      <div class="vb-empty">
+        <VbIcon name="net" size="xl" />
+        <strong>{{ t('lan.unsupported') }}</strong>
+        <p>{{ t('lan.unsupportedHint') }}</p>
+      </div>
+    </el-card>
+
+    <el-card v-else-if="!hasLAN && loadError" shadow="never">
+      <div class="vb-empty">
+        <VbIcon name="alert" size="xl" />
+        <p>{{ loadError }}</p>
+      </div>
     </el-card>
 
     <!-- 3. The device has no local network. A state of the box, not an error:
          an x86 gateway with one interface looks exactly like this. -->
     <el-card v-else-if="!hasLAN" shadow="never">
-      <el-empty :description="t('lan.none')">
-        <p class="vb-lan__hint">{{ loadError || t('lan.noneHint') }}</p>
-      </el-empty>
+      <div class="vb-empty">
+        <VbIcon name="net" size="xl" />
+        <strong>{{ t('lan.none') }}</strong>
+        <p>{{ t('lan.noneHint') }}</p>
+      </div>
     </el-card>
 
     <template v-else>
+      <el-alert
+        v-if="busy"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="t('lan.busyTitle')"
+        :description="t('lan.busyHint')"
+      >
+        <template #icon><VbIcon name="clock" size="sm" /></template>
+      </el-alert>
+
       <!-- 4. What the local network is right now, with the proof under the
            claim: the handout is called working only when something was
            actually handed out (D-5, NFR-5). -->
@@ -472,10 +495,12 @@ async function discard(event: MouseEvent) {
           :closable="false"
           show-icon
           class="vb-lan__alert"
-          :title="
-            t('lan.proofIssued', { ago: fmtAgo(freshest.ago), mac: freshest.lease.mac })
-          "
-        />
+        >
+          <i18n-t keypath="lan.proofIssued" tag="span" scope="global">
+            <template #ago>{{ fmtAgo(freshest.ago) }}</template>
+            <template #mac><span class="vb-mono vb-lan__mac">{{ freshest.lease.mac }}</span></template>
+          </i18n-t>
+        </el-alert>
         <el-alert
           v-else-if="handingOut && leases.length === 0"
           type="info"
@@ -483,7 +508,9 @@ async function discard(event: MouseEvent) {
           show-icon
           class="vb-lan__alert"
           :title="t('lan.proofNoClients')"
-        />
+        >
+          <template #icon><VbIcon name="clock" size="sm" /></template>
+        </el-alert>
         <el-alert
           v-else-if="handingOut"
           type="info"
@@ -531,7 +558,7 @@ async function discard(event: MouseEvent) {
            lists of the same devices on two screens would drift apart. Here
            stays the count and the way there. -->
       <el-card shadow="never">
-        <div class="vb-lan__cardhead">
+        <div class="vb-lan__cardhead vb-lan__devices">
           <VbIcon name="dev" class="vb-lan__muted" />
           <strong>{{ t('lan.devices') }}</strong>
           <span class="vb-lan__muted">
@@ -565,42 +592,32 @@ async function discard(event: MouseEvent) {
           </div>
         </template>
 
-        <el-alert
-          v-if="busy"
-          type="warning"
-          :closable="false"
-          show-icon
-          class="vb-lan__alert"
-          :title="t('lan.busyTitle')"
-          :description="t('lan.busyHint')"
-        />
-
         <el-form label-position="top" :disabled="busy">
-          <el-form-item :label="t('lan.handoutSwitch')">
-            <el-switch v-model="handoutForm.enabled" />
+          <VbField>
+            <el-switch v-model="handoutForm.enabled" :active-text="t('lan.handoutSwitch')" />
             <div class="vb-lan__hint">
               {{ handoutForm.enabled ? t('lan.handoutOnHint') : t('lan.handoutOffHint') }}
             </div>
-          </el-form-item>
+          </VbField>
 
           <div v-if="handoutForm.enabled" class="vb-lan__grid">
-            <el-form-item :label="t('lan.first')" :error="handoutErrors.first">
+            <VbField :label="t('lan.first')" :error="handoutErrors.first">
               <el-input v-model="handoutForm.first" class="vb-mono" placeholder="192.168.1.100" />
-            </el-form-item>
-            <el-form-item :label="t('lan.last')" :error="handoutErrors.last">
+            </VbField>
+            <VbField :label="t('lan.last')" :error="handoutErrors.last">
               <el-input v-model="handoutForm.last" class="vb-mono" placeholder="192.168.1.249" />
-            </el-form-item>
-            <el-form-item :label="t('lan.leaseTime')">
+            </VbField>
+            <VbField :label="t('lan.leaseTime')">
               <el-radio-group v-model="handoutForm.leaseSeconds">
                 <el-radio-button v-for="o in leaseOptions" :key="o" :value="o">
                   {{ leaseLabel(o) }}
                 </el-radio-button>
               </el-radio-group>
-            </el-form-item>
+            </VbField>
           </div>
         </el-form>
 
-        <p v-if="handoutForm.enabled" class="vb-lan__hint">{{ t('lan.poolHint') }}</p>
+        <p v-if="handoutForm.enabled" class="vb-lan__hint vb-lan__under">{{ t('lan.poolHint') }}</p>
 
         <el-alert
           v-if="handoutError"
@@ -651,12 +668,12 @@ async function discard(event: MouseEvent) {
 
         <el-form label-position="top" :disabled="busy">
           <div class="vb-lan__grid vb-lan__grid--two">
-            <el-form-item :label="t('lan.address')" :error="lanErrors.address">
+            <VbField :label="t('lan.address')" :error="lanErrors.address">
               <el-input v-model="lanForm.address" class="vb-mono" placeholder="192.168.1.1" />
-            </el-form-item>
-            <el-form-item :label="t('lan.netmask')" :error="lanErrors.netmask">
+            </VbField>
+            <VbField :label="t('lan.netmask')" :error="lanErrors.netmask">
               <el-input v-model="lanForm.netmask" class="vb-mono" placeholder="255.255.255.0" />
-            </el-form-item>
+            </VbField>
           </div>
         </el-form>
 
@@ -670,7 +687,9 @@ async function discard(event: MouseEvent) {
           show-icon
           class="vb-lan__alert"
           :title="insideThisNetwork ? t('lan.warnInside', { sec: windowSeconds, url: newPanelUrl }) : t('lan.warnOutside')"
-        />
+        >
+          <template v-if="insideThisNetwork" #icon><VbIcon name="clock" size="sm" /></template>
+        </el-alert>
 
         <el-alert
           v-if="lanError"
@@ -716,17 +735,17 @@ async function discard(event: MouseEvent) {
       width="min(440px, calc(100vw - 24px))"
     >
       <el-form label-position="top">
-        <el-form-item :label="t('lan.hardware')" :error="manualErrors.mac" required>
+        <VbField :label="t('lan.hardware')" :error="manualErrors.mac" required>
           <el-input v-model="manual.mac" class="vb-mono" placeholder="2c:44:fd:18:0b:71" />
           <div class="vb-lan__hint">{{ t('lan.macHint') }}</div>
-        </el-form-item>
-        <el-form-item :label="t('lan.address')" :error="manualErrors.ip" required>
+        </VbField>
+        <VbField :label="t('lan.address')" :error="manualErrors.ip" required>
           <el-input v-model="manual.ip" class="vb-mono" placeholder="192.168.1.50" />
-        </el-form-item>
-        <el-form-item :label="t('lan.nameOptional')" :error="manualErrors.name">
+        </VbField>
+        <VbField :label="t('lan.nameOptional')" :error="manualErrors.name">
           <el-input v-model="manual.name" placeholder="printer-hp" />
           <div class="vb-lan__hint">{{ t('lan.nameHint') }}</div>
-        </el-form-item>
+        </VbField>
       </el-form>
       <el-alert
         v-if="manualError"
@@ -779,22 +798,47 @@ async function discard(event: MouseEvent) {
 .vb-lan__headline {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-bottom: 12px;
   font-size: 20px;
+  line-height: 28px;
+}
+.vb-lan strong {
   font-weight: 600;
-  letter-spacing: -0.01em;
+}
+.vb-lan__mac {
+  color: var(--vb-text);
+}
+.vb-lan__devices strong {
+  font-size: 17px;
+  line-height: 24px;
+}
+.vb-lan__cardhead .vb-ico,
+.vb-lan__headline .vb-ico {
+  flex: none;
 }
 .vb-lan__alert {
   margin-bottom: 12px;
+}
+.vb-lan :deep(.el-alert__content) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The words are a label here, not a state: they do not light up. */
+.vb-lan :deep(.el-switch__label.is-active) {
+  color: var(--vb-text);
 }
 .vb-lan__hint {
   flex: 0 0 100%;
   width: 100%;
   margin: 4px 0 0;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 18px;
   color: var(--el-text-color-secondary);
+}
+/* It explains the two fields above it, and the buttons are not a part of it. */
+.vb-lan__under {
+  margin: -4px 0 12px;
 }
 .vb-lan__muted {
   color: var(--vb-muted);
@@ -809,12 +853,12 @@ async function discard(event: MouseEvent) {
   margin-right: 8px;
 }
 .vb-lan__btnafter {
-  margin-left: 6px;
+  margin-left: 8px;
 }
 .vb-lan__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 14px;
+  gap: 0 20px;
 }
 .vb-lan__grid--two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -822,7 +866,7 @@ async function discard(event: MouseEvent) {
 /* The dangerous card is framed in the warning colour, as in the artboard: the
    difference between the two forms has to be visible before reading. */
 .vb-lan__danger.el-card {
-  border-color: var(--el-color-warning-light-5);
+  border-color: var(--vb-warn-line);
 }
 .vb-lan__actions {
   display: flex;
@@ -830,16 +874,25 @@ async function discard(event: MouseEvent) {
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+.vb-lan__actions .el-button + .el-button {
+  margin-left: 0;
+}
 @media (width <= 900px) {
   .vb-lan__grid,
   .vb-lan__grid--two {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* A phone (artboard Lan-360): the action stands under the words, not beside. */
 @media (width <= 600px) {
-  .vb-lan__actions .el-button {
-    width: 100%;
-    margin: 0 0 8px;
+  .vb-lan__spacer {
+    display: none;
+  }
+  .vb-lan__devices strong + .vb-lan__muted {
+    flex: 0 0 100%;
+  }
+  .vb-lan__devices .vb-lan__tagright {
+    margin-left: 0;
   }
 }
 </style>

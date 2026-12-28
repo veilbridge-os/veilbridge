@@ -22,6 +22,7 @@ import {
   type LANStatus,
   type PortForward,
 } from '@/api/client'
+import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
 import { refreshStaged, submitDraft, useLive } from '@/stores/live'
@@ -155,8 +156,11 @@ const firmwareCount = computed(() => rules.value.length - ownRules.value.length)
 
 interface Opening {
   kind: 'rule' | 'forward'
-  title: string
-  sub: string
+  what: string
+  ports: string
+  name: string
+  /** Where a port forward leads; a rule has no address. */
+  addr?: string
 }
 
 // Derived from the same data as the lists below, and only from what lets a
@@ -167,19 +171,21 @@ const openings = computed<Opening[]>(() => {
   const out: Opening[] = []
   for (const r of ownRules.value) {
     if (!r.enabled || r.action !== 'accept' || !fromInternet(r.from)) continue
-    const what = [protoText(r.protocols), portsText(r.ports)].filter(Boolean).join(' ')
     out.push({
       kind: 'rule',
-      title: `${r.to ? zoneWord(r.to) : t('fw.routerItself')} — ${what}`,
-      sub: t('fw.viaRule', { name: r.name || r.id }),
+      what: `${r.to ? zoneWord(r.to) : t('fw.routerItself')} — ${protoText(r.protocols)}`,
+      ports: portsText(r.ports),
+      name: r.name || r.id,
     })
   }
   for (const f of forwards.value) {
     if (!f.enabled) continue
     out.push({
       kind: 'forward',
-      title: `${deviceName(f.toAddress) || f.name || f.toAddress} — ${protoText(f.protocols)} ${f.externalPort}`,
-      sub: t('fw.viaForward', { name: f.name || f.externalPort, to: `${f.toAddress}:${f.toPort}` }),
+      what: `${deviceName(f.toAddress) || f.name || f.toAddress} — ${protoText(f.protocols)}`,
+      ports: f.externalPort,
+      name: f.name || f.externalPort,
+      addr: `${f.toAddress}:${f.toPort}`,
     })
   }
   return out
@@ -225,12 +231,12 @@ const BAD: Record<Field, () => string> = {
 }
 
 /** place puts a refusal at the field the device named (#28), as this panel's
- * sentence followed by the device's own words. False when it named none. */
+ * sentence and, on the next line, the device's own words. False when it named none. */
 function place(e: unknown, into: Record<string, string>): boolean {
   if (!(e instanceof ApiError)) return false
   const field = (Object.keys(BAD) as Field[]).find((f) => e.fields[f])
   if (!field) return false
-  into[field] = `${BAD[field]()} — ${t('fw.deviceSaid', { detail: e.fields[field] })}`
+  into[field] = `${BAD[field]()}\n${t('fw.deviceSaid', { detail: e.fields[field] })}`
   return true
 }
 
@@ -613,13 +619,18 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
     </el-card>
 
     <el-card v-else-if="unsupported" shadow="never">
-      <el-empty :description="t('fw.unsupported')">
-        <p class="vb-fw__hint">{{ t('fw.unsupportedHint') }}</p>
-      </el-empty>
+      <div class="vb-empty">
+        <VbIcon name="shield" size="xl" />
+        <strong>{{ t('fw.unsupported') }}</strong>
+        <p>{{ t('fw.unsupportedHint') }}</p>
+      </div>
     </el-card>
 
     <el-card v-else-if="!fw" shadow="never">
-      <el-empty :description="loadError || t('shell.offline')" />
+      <div class="vb-empty">
+        <VbIcon name="alert" size="xl" />
+        <p>{{ loadError || t('shell.offline') }}</p>
+      </div>
     </el-card>
 
     <template v-else>
@@ -630,7 +641,9 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
         show-icon
         :title="t('fw.busyTitle')"
         :description="t('fw.busyHint')"
-      />
+      >
+        <template #icon><VbIcon name="clock" size="sm" /></template>
+      </el-alert>
       <el-alert v-if="listError" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="listError" />
 
       <!-- 1. The anxious question first: what is open from outside. -->
@@ -641,10 +654,13 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
         </div>
         <ul v-if="openings.length" class="vb-fw__open">
           <li v-for="(o, i) in openings" :key="i">
-            <VbIcon :name="o.kind === 'rule' ? 'lock' : 'fork'" size="sm" :class="o.kind === 'rule' ? 'vb-fw__warn' : 'vb-fw__muted'" />
+            <VbIcon :name="o.kind === 'rule' ? 'shield' : 'forward'" size="sm" :class="o.kind === 'rule' ? 'vb-fw__warn' : 'vb-fw__muted'" />
             <span class="vb-fw__opentext">
-              <strong>{{ o.title }}</strong>
-              <span class="vb-fw__muted">{{ o.sub }}</span>
+              <strong>{{ o.what }} <span class="vb-mono">{{ o.ports }}</span></strong>
+              <i18n-t class="vb-fw__muted" tag="span" scope="global" :keypath="o.addr ? 'fw.viaForward' : 'fw.viaRule'">
+                <template #name>{{ o.name }}</template>
+                <template #to><span class="vb-mono">{{ o.addr }}</span></template>
+              </i18n-t>
             </span>
           </li>
         </ul>
@@ -665,15 +681,20 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       <el-card v-if="hasLocalZone" shadow="never">
         <template #header>
           <div class="vb-fw__cardhead">
-            <VbIcon name="fork" class="vb-fw__muted" />
+            <VbIcon name="forward" class="vb-fw__muted" />
             <strong>{{ t('fw.forwardsTitle') }}</strong>
             <span class="vb-fw__spacer" />
-            <el-button size="small" :disabled="busy" @click="openForward()">
+            <el-button v-if="forwards.length" size="small" :disabled="busy" @click="openForward()">
               <VbIcon name="plus" size="sm" class="vb-fw__btnico" />{{ t('fw.openPort') }}
             </el-button>
           </div>
         </template>
-        <el-empty v-if="!forwards.length" :image-size="60" :description="t('fw.fwdNone')" />
+        <div v-if="!forwards.length" class="vb-empty">
+          <p>{{ t('fw.fwdNone') }}</p>
+          <el-button type="primary" :disabled="busy" @click="openForward()">
+            <VbIcon name="plus" size="sm" class="vb-fw__btnico" />{{ t('fw.openPort') }}
+          </el-button>
+        </div>
         <div v-else class="vb-fw__list vb-fw__list--fwd" role="table">
           <div class="vb-fw__row vb-fw__row--th" role="row">
             <span />
@@ -696,8 +717,8 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
               <strong>{{ f.name || f.externalPort }}</strong>
               <el-tag v-if="!f.enabled" size="small" type="info">{{ t('fw.off') }}</el-tag>
             </span>
-            <span>{{ protoText(f.protocols) }} <span class="vb-mono">{{ f.externalPort }}</span></span>
-            <span>
+            <span>{{ protoText(f.protocols) }} <span class="vb-mono">{{ f.externalPort }}</span><span class="vb-fw__arrow"> →</span></span>
+            <span class="vb-fw__cell--to">
               <strong v-if="deviceName(f.toAddress)">{{ deviceName(f.toAddress) }}</strong>
               <span v-else class="vb-fw__muted">{{ t('fw.noName') }}</span>
               <span class="vb-mono vb-fw__muted vb-fw__ip">{{ f.toAddress }}:{{ f.toPort }}</span>
@@ -712,15 +733,17 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
             </span>
           </div>
         </div>
-        <p class="vb-fw__hint">{{ t('fw.fwdHint') }}</p>
+        <p v-if="forwards.length" class="vb-fw__hint">{{ t('fw.fwdHint') }}</p>
       </el-card>
-      <el-alert v-else type="info" :closable="false" show-icon :title="t('fw.noLocal')" />
+      <el-alert v-else type="info" :closable="false" show-icon :title="t('fw.noLocal')">
+        <template #icon><VbIcon name="forward" size="sm" /></template>
+      </el-alert>
 
       <!-- 3. Rules, numbered as the device runs them: order is meaning (D-70). -->
       <el-card shadow="never">
         <template #header>
           <div class="vb-fw__cardhead">
-            <VbIcon name="filter" class="vb-fw__muted" />
+            <VbIcon name="shield" class="vb-fw__muted" />
             <strong>{{ t('fw.rulesTitle') }}</strong>
             <el-tag size="small" type="info" class="vb-fw__nowide">{{ t('fw.firstMatch') }}</el-tag>
             <span class="vb-fw__spacer" />
@@ -731,16 +754,29 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
         </template>
 
         <div class="vb-fw__list vb-fw__list--rules" role="table">
+          <!-- With less room the action and the name share a column, and so do
+               the way and the ports: one of the two sets of words is shown. -->
+          <div class="vb-fw__row vb-fw__row--th" role="row">
+            <span />
+            <span>№</span>
+            <span />
+            <span><span class="vb-fw__full">{{ t('fw.actionLabel') }}</span><span class="vb-fw__tight">{{ t('fw.colRule') }}</span></span>
+            <span><span class="vb-fw__full">{{ t('fw.colWay') }}</span><span class="vb-fw__tight">{{ t('fw.colWayWhat') }}</span></span>
+            <span class="vb-fw__full">{{ t('fw.colProto') }}</span>
+            <span class="vb-fw__full">{{ t('fw.colName') }}</span>
+            <span />
+          </div>
           <div class="vb-fw__row vb-fw__row--sys" role="row">
             <span class="vb-fw__cell--grip"><VbIcon name="lock" size="sm" class="vb-fw__muted" /></span>
             <span class="vb-mono vb-fw__muted vb-fw__nowrap">1–{{ firmwareCount }}</span>
             <span class="vb-fw__cell--span">
-              <strong>{{ t('fw.firmware', { n: firmwareCount }) }}</strong>
+              <strong class="vb-fw__nowide">{{ t('fw.firmware', { n: firmwareCount }) }}</strong>
+              <strong class="vb-fw__phone">{{ t('fw.firmwareShort') }}</strong>
               <span class="vb-fw__muted">{{ t('fw.firmwareHint') }}</span>
             </span>
             <span class="vb-fw__acts">
-              <el-button size="small" text @click="showFirmware = !showFirmware">
-                {{ showFirmware ? t('fw.hide') : t('fw.show') }}
+              <el-button size="small" :aria-expanded="showFirmware" @click="showFirmware = !showFirmware">
+                {{ showFirmware ? t('fw.hide') : t('fw.show') }}<VbIcon :name="showFirmware ? 'less' : 'more'" size="sm" class="vb-fw__after" />
               </el-button>
             </span>
           </div>
@@ -778,8 +814,8 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
             </span>
             <span class="vb-fw__cell--action"><el-tag size="small" :type="actionType(row.rule.action)">{{ actionText(row.rule.action) }}</el-tag></span>
             <span class="vb-fw__cell--way">
-              <span class="vb-fw__nowrap">{{ zoneWord(row.rule.from) }} <span v-if="zoneCode(row.rule.from)" class="vb-fw__zn">{{ zoneCode(row.rule.from) }}</span></span>
-              <span class="vb-fw__muted"> → </span>
+              <span class="vb-fw__nowrap">{{ zoneWord(row.rule.from) }} <span v-if="zoneCode(row.rule.from)" class="vb-fw__zn">{{ zoneCode(row.rule.from) }}</span> <span class="vb-fw__muted">→</span></span>
+              {{ ' ' }}
               <span class="vb-fw__nowrap">{{ zoneWord(row.rule.to) }} <span v-if="zoneCode(row.rule.to)" class="vb-fw__zn">{{ zoneCode(row.rule.to) }}</span></span>
             </span>
             <span class="vb-fw__cell--proto">
@@ -797,10 +833,10 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
             <span class="vb-fw__acts">
               <template v-if="!row.rule.system">
                 <el-button text size="small" :disabled="busy || moveTarget(row.rule, -1) === null" :aria-label="t('fw.moveUp')" @click="nudge(row.rule, -1)">
-                  <VbIcon name="up" size="sm" />
+                  <VbIcon name="up" size="sm" /><span class="vb-fw__actlabel">{{ t('fw.moveUp') }}</span>
                 </el-button>
                 <el-button text size="small" :disabled="busy || moveTarget(row.rule, 1) === null" :aria-label="t('fw.moveDown')" @click="nudge(row.rule, 1)">
-                  <VbIcon name="down" size="sm" />
+                  <VbIcon name="down" size="sm" /><span class="vb-fw__actlabel">{{ t('fw.moveDown') }}</span>
                 </el-button>
                 <el-button v-if="!row.rule.unsupported?.length" text size="small" :disabled="busy" :aria-label="t('fw.edit')" @click="openRule(row.rule)">
                   <VbIcon name="edit" size="sm" /><span class="vb-fw__actlabel">{{ t('fw.edit') }}</span>
@@ -820,7 +856,8 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       <el-card shadow="never">
         <template #header>
           <div class="vb-fw__cardhead">
-            <strong>{{ t('fw.zonesTitle') }}</strong>
+            <strong class="vb-fw__nowide">{{ t('fw.zonesTitle') }}</strong>
+            <strong class="vb-fw__phone">{{ t('fw.zonesShort') }}</strong>
             <el-tag size="small" type="info" class="vb-fw__tagright">{{ t('fw.viewOnly') }}</el-tag>
           </div>
         </template>
@@ -836,16 +873,16 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           <div v-for="z in zones" :key="z.name" class="vb-fw__row" role="row">
             <span><strong>{{ zoneWord(z.name) }}</strong> <span v-if="zoneCode(z.name)" class="vb-fw__zn">{{ z.name }}</span></span>
             <span><span class="vb-fw__label">{{ t('fw.colLinks') }}: </span><span class="vb-mono vb-fw__muted">{{ (z.networks ?? []).join(', ') || '—' }}</span></span>
-            <span><span class="vb-fw__label">{{ t('fw.colToRouter') }}: </span>{{ z.input === 'accept' ? t('fw.allowed') : t('fw.denied') }}</span>
-            <span><span class="vb-fw__label">{{ t('fw.colInside') }}: </span>{{ z.forward === 'accept' ? t('fw.allowed') : t('fw.denied') }}</span>
+            <span><span class="vb-fw__label">{{ t('fw.colToRouter') }}: </span><span :class="{ 'vb-fw__muted': z.input !== 'accept' }">{{ z.input === 'accept' ? t('fw.allowed') : t('fw.denied') }}</span></span>
+            <span><span class="vb-fw__label">{{ t('fw.colInside') }}: </span><span :class="{ 'vb-fw__muted': z.forward !== 'accept' }">{{ z.forward === 'accept' ? t('fw.allowed') : t('fw.denied') }}</span></span>
             <span :class="{ 'vb-fw__cell--empty': !z.masquerade }">{{ z.masquerade ? t('fw.natYes') : '—' }}</span>
             <span><el-tag size="small" :type="z.live ? 'success' : 'info'">{{ z.live ? t('fw.live') : t('fw.notLive') }}</el-tag></span>
           </div>
         </div>
-        <p v-for="(f, i) in forwardings" :key="i" class="vb-fw__muted vb-fw__p">
-          {{ t('fw.forwarding', { from: zoneWord(f.from), to: zoneWord(f.to) }) }}
+        <p class="vb-fw__hint">
+          <template v-for="(f, i) in forwardings" :key="i">{{ t('fw.forwarding', { from: zoneWord(f.from), to: zoneWord(f.to) }) }}. </template>
+          {{ t('fw.defaultsHint') }}
         </p>
-        <p class="vb-fw__hint">{{ t('fw.defaultsHint') }}</p>
       </el-card>
 
       <div v-if="draftCount" class="vb-fw__actions">
@@ -858,31 +895,31 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
          a forward into nowhere, which looks exactly like "the service is down". -->
     <el-dialog v-model="fwdOpen" :title="t('fw.fwdDialog')" width="min(560px, calc(100vw - 24px))">
       <el-form label-position="top" class="vb-fw__form">
-        <el-form-item :label="t('fw.name')" :error="fwdErrors.name">
+        <VbField :label="t('fw.name')" :error="fwdErrors.name">
           <el-input v-model="fwdForm.name" placeholder="NAS" />
-        </el-form-item>
+        </VbField>
         <div class="vb-fw__grid">
-          <el-form-item :label="t('fw.incoming')">
+          <VbField :label="t('fw.incoming')">
             <el-input :model-value="t('fw.zoneInternet')" disabled />
             <div class="vb-fw__hint">{{ t('fw.incomingHint') }}</div>
-          </el-form-item>
-          <el-form-item :label="t('fw.protocols')" :error="fwdErrors.protocols">
+          </VbField>
+          <VbField :label="t('fw.protocols')" :error="fwdErrors.protocols">
             <el-radio-group v-model="fwdForm.protocols">
               <el-radio-button value="tcp">TCP</el-radio-button>
               <el-radio-button value="udp">UDP</el-radio-button>
               <el-radio-button value="both">{{ t('fw.tcpUdp') }}</el-radio-button>
             </el-radio-group>
-          </el-form-item>
-          <el-form-item :label="t('fw.portRouter')" :error="fwdErrors.externalPort">
+          </VbField>
+          <VbField :label="t('fw.portRouter')" :error="fwdErrors.externalPort">
             <el-input v-model="fwdForm.externalPort" class="vb-mono" placeholder="8443" />
             <div class="vb-fw__hint">{{ t('fw.portRouterHint') }}</div>
-          </el-form-item>
-          <el-form-item :label="t('fw.portDevice')" :error="fwdErrors.toPort">
+          </VbField>
+          <VbField :label="t('fw.portDevice')" :error="fwdErrors.toPort">
             <el-input v-model="fwdForm.toPort" class="vb-mono" placeholder="443" />
             <div class="vb-fw__hint">{{ t('fw.portDeviceHint') }}</div>
-          </el-form-item>
+          </VbField>
         </div>
-        <el-form-item :label="t('fw.device')" :error="fwdForm.device === OTHER ? '' : fwdErrors.toAddress">
+        <VbField :label="t('fw.device')" :error="fwdForm.device === OTHER ? '' : fwdErrors.toAddress">
           <el-select v-model="fwdForm.device" class="vb-fw__wide">
             <el-option v-for="d in devices" :key="d.ip" :value="d.ip" :label="`${d.name || t('fw.noName')} · ${d.ip}`">
               <span class="vb-fw__opt">
@@ -894,13 +931,13 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
             <el-option :value="OTHER" :label="t('fw.otherAddress')" />
           </el-select>
           <div class="vb-fw__hint">{{ t('fw.deviceHint') }}</div>
-        </el-form-item>
-        <el-form-item v-if="fwdForm.device === OTHER" :error="fwdErrors.toAddress">
+        </VbField>
+        <VbField v-if="fwdForm.device === OTHER" :error="fwdErrors.toAddress">
           <el-input v-model="fwdForm.address" class="vb-mono" placeholder="192.168.1.50" />
-        </el-form-item>
-        <el-form-item>
+        </VbField>
+        <VbField>
           <el-switch v-model="fwdForm.enabled" :active-text="t('fw.fwdOn')" />
-        </el-form-item>
+        </VbField>
       </el-form>
       <el-alert v-if="fwdError" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="fwdError" />
       <template #footer>
@@ -918,68 +955,67 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       width="min(560px, calc(100vw - 24px))"
     >
       <el-form label-position="top" class="vb-fw__form">
-        <el-form-item :label="t('fw.actionLabel')" :error="ruleErrors.action">
+        <VbField :label="t('fw.actionLabel')" :error="ruleErrors.action">
           <el-radio-group v-model="ruleForm.action">
             <el-radio-button value="accept">{{ t('fw.action.accept') }}</el-radio-button>
             <el-radio-button value="reject">{{ t('fw.action.reject') }}</el-radio-button>
             <el-radio-button value="drop">{{ t('fw.action.drop') }}</el-radio-button>
           </el-radio-group>
           <div class="vb-fw__hint">{{ ACTION_HINT[ruleForm.action]?.() }}</div>
-        </el-form-item>
+        </VbField>
         <div class="vb-fw__grid">
-          <el-form-item :label="t('fw.from')" :error="ruleErrors.from">
+          <VbField :label="t('fw.from')" :error="ruleErrors.from">
             <el-select v-model="ruleForm.from" class="vb-fw__wide">
               <el-option v-for="z in zoneChoices" :key="z" :value="z" :label="zoneCode(z) ? `${zoneWord(z)} · ${z}` : zoneWord(z)" />
               <el-option value="*" :label="t('fw.zoneAny')" />
             </el-select>
-          </el-form-item>
-          <el-form-item :label="t('fw.to')" :error="ruleErrors.to">
+          </VbField>
+          <VbField :label="t('fw.to')" :error="ruleErrors.to">
             <el-select v-model="ruleForm.to" class="vb-fw__wide">
               <el-option :value="ROUTER" :label="t('fw.zoneRouter')" />
               <el-option v-for="z in zoneChoices" :key="z" :value="z" :label="zoneCode(z) ? `${zoneWord(z)} · ${z}` : zoneWord(z)" />
               <el-option value="*" :label="t('fw.zoneAny')" />
             </el-select>
-          </el-form-item>
+          </VbField>
         </div>
-        <el-form-item :label="t('fw.protocols')" :error="ruleErrors.protocols">
+        <VbField :label="t('fw.protocols')" :error="ruleErrors.protocols">
           <el-checkbox-group v-model="ruleForm.protocols">
             <el-checkbox value="tcp">TCP</el-checkbox>
             <el-checkbox value="udp">UDP</el-checkbox>
             <el-checkbox value="icmp">ICMP</el-checkbox>
             <el-checkbox value="all">{{ t('fw.allProtocols') }}</el-checkbox>
           </el-checkbox-group>
-        </el-form-item>
-        <el-form-item :label="t('fw.ports')" :error="ruleErrors.ports">
+        </VbField>
+        <VbField :label="t('fw.ports')" :error="ruleErrors.ports">
           <el-input v-model="ruleForm.ports" class="vb-mono" :disabled="!portsApply" :placeholder="t('fw.portsPlaceholder')" />
           <div class="vb-fw__hint">{{ portsApply ? t('fw.portsAny') : t('fw.portsNone') }}</div>
-        </el-form-item>
-        <el-button v-if="!advanced" text size="small" class="vb-fw__more" @click="advanced = true">
-          {{ t('fw.advanced') }}<VbIcon name="down" size="sm" />
+        </VbField>
+        <el-button v-if="!advanced" size="small" class="vb-fw__more" @click="advanced = true">
+          {{ t('fw.advanced') }}<VbIcon name="more" size="sm" class="vb-fw__after" />
         </el-button>
-        <el-form-item v-else :label="t('fw.family')" :error="ruleErrors.family">
+        <VbField v-else :label="t('fw.family')" :error="ruleErrors.family">
           <el-radio-group v-model="ruleForm.family">
             <el-radio-button value="">{{ t('fw.familyBoth') }}</el-radio-button>
             <el-radio-button value="ipv4">IPv4</el-radio-button>
             <el-radio-button value="ipv6">IPv6</el-radio-button>
           </el-radio-group>
-        </el-form-item>
-        <el-form-item :label="t('fw.name')" :error="ruleErrors.name">
+        </VbField>
+        <VbField :label="t('fw.name')" :error="ruleErrors.name">
           <el-input v-model="ruleForm.name" />
-        </el-form-item>
-        <el-form-item v-if="!ruleForm.id" :label="t('fw.place')" :class="{ 'is-error': !!ruleErrors.before }">
+        </VbField>
+        <VbField v-if="!ruleForm.id" :label="t('fw.place')" :error="ruleErrors.before">
           <el-select v-model="ruleForm.before" class="vb-fw__wide">
             <el-option :value="END" :label="t('fw.placeEnd')" />
             <el-option v-for="p in placeChoices" :key="p.id" :value="p.id" :label="p.label" />
           </el-select>
           <div v-if="!ruleErrors.before" class="vb-fw__hint">{{ t('fw.placeHint') }}</div>
-          <div v-else class="vb-fw__err">{{ ruleErrors.before }}</div>
-          <el-button v-if="blocker" type="primary" size="small" class="vb-fw__fix" :loading="ruleSaving" @click="putBeforeBlocker">
-            {{ t('fw.putBefore', { name: blocker.name || blocker.id }) }}
-          </el-button>
-        </el-form-item>
-        <el-form-item>
+        </VbField>
+        <el-button v-if="blocker" type="primary" size="small" class="vb-fw__fix" :loading="ruleSaving" @click="putBeforeBlocker">
+          {{ t('fw.putBefore', { name: blocker.name || blocker.id }) }}
+        </el-button>
+        <VbField>
           <el-switch v-model="ruleForm.enabled" :active-text="t('fw.ruleOn')" />
-        </el-form-item>
+        </VbField>
       </el-form>
       <el-alert v-if="ruleError" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="ruleError" />
       <template #footer>
@@ -1022,16 +1058,21 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-fw__headline {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 12px;
   font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  line-height: 28px;
+}
+.vb-fw__headline strong,
+.vb-fw__opentext strong,
+.vb-fw__row strong {
+  font-weight: 600;
 }
 .vb-fw__open {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin: 0 0 12px;
   padding: 0;
   list-style: none;
@@ -1053,23 +1094,24 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-fw__opentext .vb-fw__muted {
   font-size: 13px;
 }
-/* Addresses wrap inside their cell rather than run over the next (IPv6). */
+/* Addresses and long names wrap inside their place (IPv6). */
 .vb-fw__opentext,
-.vb-fw__ip {
+.vb-fw :deep(.el-alert__content) {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .vb-fw__alert {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .vb-fw__p {
-  margin: 0 0 10px;
+  margin: 12px 0 0;
 }
 .vb-fw__hint {
   flex: 0 0 100%;
   width: 100%;
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 18px;
   color: var(--el-text-color-secondary);
 }
 .vb-fw__muted {
@@ -1087,6 +1129,12 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-fw__btnico {
   margin-right: 8px;
 }
+.vb-fw__after {
+  margin-left: 8px;
+}
+.vb-fw__list + .vb-fw__hint {
+  margin-top: 12px;
+}
 .vb-fw__zn {
   font-family: var(--vb-font-mono, ui-monospace, monospace);
   font-size: 12px;
@@ -1097,7 +1145,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 }
 .vb-fw__cond {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: flex-start;
   margin-top: 4px;
   font-size: 12px;
@@ -1111,8 +1159,11 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 /* Lists are a grid of rows rather than el-table: the same markup restacks
    into cards on a phone (no sideways scrolling that hides the actions), and
    a rule row can be dragged. Rows reach the card's edges: the margin undoes
-   the card's 16px padding. */
+   the card's 16px padding. Every row is its own grid, so no column is `auto`:
+   one that sizes itself per row shifts the others off their headings. */
 .vb-fw__list {
+  --vb-fw-act: 36px;
+
   display: flex;
   flex-direction: column;
   margin: 0 -16px;
@@ -1122,15 +1173,18 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-fw__row {
   display: grid;
   align-items: center;
-  gap: 8px 14px;
+  gap: 8px 16px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.vb-fw__row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .vb-fw__row:last-child {
   border-bottom: 0;
 }
 .vb-fw__row--th {
-  padding-top: 0;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -1154,50 +1208,52 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
   cursor: grab;
 }
 .vb-fw__list--fwd .vb-fw__row {
-  grid-template-columns: 48px minmax(120px, 1fr) minmax(120px, 1fr) minmax(200px, 2fr) auto;
+  grid-template-columns: 40px minmax(120px, 1.3fr) minmax(110px, 1fr) minmax(180px, 2fr) calc(var(--vb-fw-act) * 2);
 }
 .vb-fw__list--rules .vb-fw__row {
-  grid-template-columns: 20px 36px 48px minmax(110px, auto) minmax(170px, 1.4fr) minmax(120px, 1fr) minmax(140px, 1.4fr) auto;
+  grid-template-columns: 14px 32px 40px 152px minmax(140px, 1fr) minmax(130px, 1fr) minmax(150px, 1.6fr) calc(var(--vb-fw-act) * 4);
 }
 .vb-fw__list--rules .vb-fw__row--sys {
-  grid-template-columns: 20px 36px 1fr auto;
+  grid-template-columns: 14px 32px minmax(0, 1fr) auto;
 }
-/* The state column is fixed, not `auto`: "not in use" is wider than
-   "working", and every row is its own grid, so an `auto` column would shift
-   the other columns row by row. */
+/* The state column is fixed as well: "not in use" is wider than "working". */
 .vb-fw__list--zones .vb-fw__row {
-  grid-template-columns: minmax(120px, 1.4fr) minmax(90px, 1fr) minmax(90px, 1fr) minmax(90px, 1fr) minmax(120px, 1.4fr) 120px;
+  grid-template-columns: minmax(110px, 1.4fr) minmax(104px, 1fr) minmax(90px, 1fr) minmax(90px, 1fr) minmax(110px, 1.4fr) 116px;
 }
 .vb-fw__list--zones .vb-fw__row > :last-child {
   justify-self: end;
 }
-.vb-fw__label {
+.vb-fw__label,
+.vb-fw__arrow,
+.vb-fw__tight,
+.vb-fw__phone,
+.vb-fw__actlabel {
   display: none;
 }
 .vb-fw__cell--span {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 6px;
+  gap: 0 4px;
+}
+.vb-fw__cell--way > .vb-fw__nowrap {
+  display: block;
 }
 .vb-fw__ip {
-  margin-left: 6px;
+  margin-left: 4px;
 }
 .vb-fw__cell--name {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
 }
 .vb-fw__list--fwd .vb-fw__cell--name {
-  flex-direction: row;
-  flex-wrap: wrap;
+  flex-flow: row wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 8px;
 }
 .vb-fw__acts {
   display: flex;
   justify-content: flex-end;
-  flex-wrap: nowrap;
 }
 /* A long action ("Block without answering") or zone state ("not in use")
    wraps inside its column instead of running over the next one; the panel's
@@ -1212,10 +1268,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
   white-space: normal;
 }
 .vb-fw__acts .el-button + .el-button {
-  margin-left: 2px;
-}
-.vb-fw__actlabel {
-  display: none;
+  margin-left: 0;
 }
 .vb-fw__actions {
   display: flex;
@@ -1224,7 +1277,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-fw__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 14px;
+  gap: 0 20px;
 }
 .vb-fw__wide {
   width: 100%;
@@ -1239,139 +1292,224 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
   margin-left: auto;
 }
 .vb-fw__more {
-  margin: -6px 0 12px;
+  margin: 0 0 16px;
 }
 .vb-fw__fix {
-  margin-top: 8px;
+  margin: -8px 0 16px;
+  max-width: 100%;
 }
-.vb-fw__err {
-  width: 100%;
-  padding-top: 4px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--el-color-danger);
+.vb-fw__fix :deep(span) {
+  overflow: hidden;
+  line-height: 20px;
+  text-overflow: ellipsis;
 }
 
-/* Less room than the full rule row needs: the rules lose their separate name
-   column. The room is the list's, not the window's: the menu beside it takes
-   its share. 924px is the full row at its narrowest (measured: the action
-   tag wraps in its 110px, the four buttons keep theirs). */
-@container (width < 924px) {
+/* Less room than the full rule row needs: the action and the name share a
+   column, and so do the way and the ports. The room is the list's, not the
+   window's: the menu beside it takes its share. 948px is the full row at its
+   narrowest: the columns (804), seven gaps (112) and the padding (32). */
+@container (width < 948px) {
   .vb-fw__list--rules .vb-fw__row {
-    grid-template-columns: 20px 32px 48px minmax(0, 1fr) minmax(0, 1.2fr) auto;
-  }
-  .vb-fw__list--rules .vb-fw__row > :nth-child(6) {
-    grid-column: 5;
-  }
-  .vb-fw__list--rules .vb-fw__row > .vb-fw__cell--name {
-    grid-column: 4;
-    grid-row: 2;
-  }
-  .vb-fw__list--rules .vb-fw__row > :nth-child(5) {
-    grid-column: 5;
-    grid-row: 1;
-  }
-  .vb-fw__list--rules .vb-fw__row > :nth-child(6) {
-    grid-row: 2;
-  }
-  .vb-fw__list--rules .vb-fw__row > .vb-fw__acts {
-    grid-column: 6;
-    grid-row: 1 / span 2;
-  }
-  .vb-fw__list--rules .vb-fw__row > :nth-child(-n + 3) {
-    grid-row: 1 / span 2;
-  }
-  .vb-fw__list--rules .vb-fw__row--sys > * {
-    grid-row: auto !important;
-    grid-column: auto !important;
+    grid-template-columns: 14px 32px 40px minmax(0, 1.2fr) minmax(0, 1fr) calc(var(--vb-fw-act) * 4);
+    row-gap: 2px;
   }
   .vb-fw__list--rules .vb-fw__row--sys {
-    grid-template-columns: 20px 32px 1fr auto;
+    grid-template-columns: 14px 32px minmax(0, 1fr) auto;
+  }
+  .vb-fw__list--rules .vb-fw__full {
+    display: none;
+  }
+  .vb-fw__list--rules .vb-fw__tight {
+    display: inline;
+  }
+  .vb-fw__cell--grip,
+  .vb-fw__cell--n,
+  .vb-fw__list--rules .vb-fw__cell--switch {
+    grid-row: 1 / span 2;
+  }
+  .vb-fw__cell--action,
+  .vb-fw__list--rules .vb-fw__cell--name {
+    grid-column: 4;
+  }
+  .vb-fw__cell--action {
+    align-self: end;
+  }
+  .vb-fw__list--rules .vb-fw__cell--name {
+    align-self: start;
+    grid-row: 2;
+  }
+  .vb-fw__cell--way {
+    grid-area: 1 / 5;
+    align-self: end;
+  }
+  .vb-fw__cell--proto {
+    grid-area: 2 / 5;
+    align-self: start;
+  }
+  .vb-fw__list--rules .vb-fw__row:not(.vb-fw__row--sys, .vb-fw__row--th) > .vb-fw__acts {
+    grid-area: 1 / 6 / span 2;
+  }
+  .vb-fw__ip {
+    display: block;
+    margin: 0;
   }
 }
 
 /* Less room than a table needs: every list becomes cards, and actions get
    their words back. The room is the screen's, not the window's: from 901px
    the menu takes its share. Below 734px of screen (732 of list) the zones,
-   the widest table at its narrowest, would not fit: 630px of columns, five
-   gaps (70) and the padding (32). */
+   the widest table at its narrowest, would not fit: 620px of columns, five
+   gaps (80) and the padding (32). */
 @container vb-fw (width < 734px) {
-  .vb-fw__nowide {
+  .vb-fw__nowide.vb-fw__nowide {
     display: none;
   }
+  .vb-fw__phone,
+  .vb-fw__arrow,
+  .vb-fw__label,
+  .vb-fw__actlabel {
+    display: inline;
+  }
   .vb-fw__list {
-    gap: 10px;
+    gap: 12px;
     margin: 0;
+    font-size: 14px;
   }
   /* Same specificity as the per-list rows below would lose to them. */
   .vb-fw__list .vb-fw__row.vb-fw__row--th {
     display: none;
   }
-  .vb-fw__row,
-  .vb-fw__list--fwd .vb-fw__row,
-  .vb-fw__list--rules .vb-fw__row,
-  .vb-fw__list--zones .vb-fw__row,
-  .vb-fw__list--rules .vb-fw__row--sys {
+  .vb-fw__list .vb-fw__row.vb-fw__row:not(.vb-fw__row--th) {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 10px;
-    padding: 12px 14px;
-    border: 1px solid var(--el-border-color-light);
-    border-radius: 10px;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--vb-border);
+    border-radius: 12px;
   }
-  .vb-fw__row > * {
-    grid-row: auto !important;
-    grid-column: auto !important;
+  .vb-fw__row.is-off {
+    background: var(--vb-surface-2);
   }
-  .vb-fw__row > :not(.vb-fw__cell--grip, .vb-fw__cell--switch, .vb-mono) {
-    flex: 0 0 100%;
+  /* A port forward (artboard Fw-360): its name and the switch, the port and
+     where it leads in one line, the address under them. */
+  .vb-fw__list--fwd .vb-fw__cell--name {
+    flex: 1 1 calc(100% - 48px);
+    order: -2;
   }
-  /* A rule card reads as the artboard: number and action, the switch at the
-     right, then the name, where it goes, and what. */
-  .vb-fw__list--rules .vb-fw__cell--grip,
-  .vb-fw__list--rules .vb-fw__cell--n,
-  .vb-fw__list--rules .vb-fw__cell--action {
+  .vb-fw__list--fwd .vb-fw__cell--switch {
     order: -1;
   }
-  .vb-fw__list--rules .vb-fw__row > .vb-fw__cell--action {
-    flex: 0 0 auto;
+  .vb-fw__list--fwd .vb-fw__cell--name + span {
+    margin-top: 4px;
+  }
+  .vb-fw__cell--to {
+    flex: 1 1 0;
+    margin-top: 4px;
+  }
+  .vb-fw__cell--to:has(.vb-fw__ip) {
+    display: contents;
+  }
+  .vb-fw__cell--to > :first-child {
+    flex: 1 1 0;
+    margin-top: 4px;
+  }
+  .vb-fw__ip,
+  .vb-fw__acts {
+    flex: 0 0 100%;
+    margin: 0;
+  }
+  /* A rule: its number and action with the switch at the right, then the
+     name, where it goes, what, and the conditions the panel does not show. */
+  .vb-fw__cell--grip,
+  .vb-fw__cell--n,
+  .vb-fw__cell--action {
+    order: -1;
+  }
+  .vb-fw__list--rules .vb-fw__cell--n {
+    font-size: 14px;
   }
   .vb-fw__list--rules .vb-fw__cell--switch {
-    order: 0;
     margin-left: auto;
   }
   .vb-fw__list--rules .vb-fw__cell--name {
+    display: contents;
+  }
+  .vb-fw__list--rules .vb-fw__cell--name strong,
+  .vb-fw__cell--way,
+  .vb-fw__cell--proto,
+  .vb-fw__cond {
+    flex: 0 0 100%;
+  }
+  .vb-fw__cell--way {
     order: 1;
   }
-  .vb-fw__list--rules .vb-fw__cell--way {
+  .vb-fw__cell--way > .vb-fw__nowrap {
+    display: inline;
+  }
+  .vb-fw__cell--proto,
+  .vb-fw__cond {
     order: 2;
   }
-  .vb-fw__list--rules .vb-fw__cell--proto {
-    order: 3;
+  .vb-fw__cond {
+    margin: 0;
   }
-  .vb-fw__cell--empty {
+  .vb-fw__cell--span {
+    display: contents;
+  }
+  .vb-fw__cell--span strong {
+    flex: 1 1 0;
+  }
+  .vb-fw__cell--span .vb-fw__muted {
+    flex: 0 0 100%;
+    order: 1;
+    font-size: 12px;
+  }
+  .vb-fw__row--sys .vb-fw__acts {
+    flex: 0 0 auto;
+  }
+  /* A zone: its name and state, the rest in one running line. */
+  .vb-fw__list--zones .vb-fw__row.vb-fw__row:not(.vb-fw__row--th) {
+    position: relative;
+    display: block;
+    color: var(--vb-muted);
+  }
+  .vb-fw__list--zones .vb-fw__row > :first-child {
+    display: block;
+    margin: 0 132px 8px 0;
+    color: var(--vb-text);
+  }
+  .vb-fw__list--zones .vb-fw__row > :last-child {
+    position: absolute;
+    top: 10px;
+    right: 12px;
+  }
+  .vb-fw__list--zones .vb-fw__row > :is(:nth-child(2), :nth-child(3), :nth-child(4):not(:has(+ .vb-fw__cell--empty)))::after {
+    content: ' · ';
+  }
+  .vb-fw__list--zones .vb-fw__cell--empty {
     display: none;
   }
-  .vb-fw__list--fwd .vb-fw__cell--switch {
-    order: 2;
-  }
-  .vb-fw__list--fwd .vb-fw__cell--name {
-    flex: 1 1 0 !important;
-    order: 1;
-  }
-  .vb-fw__list--fwd .vb-fw__row > :nth-child(n + 3) {
+  /* The words need the width of a button each: a pair in a line. */
+  .vb-fw__acts {
+    gap: 8px;
     order: 3;
   }
-  .vb-fw__acts {
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    order: 9;
+  .vb-fw__row--sys .vb-fw__acts {
+    order: 0;
   }
-  .vb-fw__actlabel {
-    display: inline;
+  .vb-fw__list--rules .vb-fw__row:not(.vb-fw__row--sys) .vb-fw__acts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .vb-fw__label {
-    display: inline;
+  .vb-fw__list--rules .vb-fw__acts:empty {
+    display: none;
+  }
+  .vb-fw__list--rules .vb-fw__acts .el-button:last-child {
+    grid-column: 2;
+  }
+  .vb-fw__acts .el-button.el-button--small.is-text {
+    padding: 0 12px;
+    border: 1px solid var(--vb-border-strong);
   }
 }
 /* The dialogs are as wide as the window allows, not as the screen. */
