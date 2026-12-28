@@ -20,9 +20,10 @@ start_service() {
 
 	procd_open_instance
 	procd_set_param command "$PROG" -config "$CONF" -listen 0.0.0.0:8080
-	# Respawn, but back off instead of hammering a router that is out of RAM:
-	# threshold 3600s, timeout 5s, retry 5 times.
-	procd_set_param respawn 3600 5 5
+	# A fixed five-second delay limits the restart rate. Zero allows unlimited
+	# retries so the service recovers on its own when the cause of repeated
+	# failures goes away.
+	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	# Keep explicit reloads for external edits. Do not trigger a reload on

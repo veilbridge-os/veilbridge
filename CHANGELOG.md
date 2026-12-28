@@ -242,6 +242,10 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- **The panel keeps trying to start after repeated crashes.** After the sixth
+  crash in a row it used to stay down until someone started it by hand. It now
+  tries again every five seconds, and the protection of the devices sent
+  through the tunnel stays on meanwhile.
 - **A late packet from the tunnel is no longer answered through the
   provider.** While the profile was being switched, the router could answer a
   delayed packet from the old tunnel with an error sent over the ordinary
