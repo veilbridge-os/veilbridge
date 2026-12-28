@@ -52,6 +52,18 @@ func resolveServer(ctx context.Context, c vpn.NodeConfig, lookup lookupFunc) (vp
 
 const setupRefusal = "module setup failed: disconnect the active tunnel first"
 
+// Only the module-specific configuration step is bypassed by Go.
+// Shared link setup can fail again after disconnecting the working tunnel.
+func replacementError(reason string, tun bool) error {
+	if !tun {
+		return errors.New("cannot replace routed tunnel without TUN")
+	}
+	if reason == "configuration" {
+		return errors.New(setupRefusal)
+	}
+	return errors.New("cannot start tunnel: check profile and network")
+}
+
 func automaticStart(ctx context.Context, c vpn.NodeConfig, old string) (vpn.Engine, string, error) {
 	dialer := &net.Dialer{Control: markSocket(vpn.BypassMark)}
 	resolver := &net.Resolver{PreferGo: true, Dial: dialer.DialContext}
@@ -71,8 +83,11 @@ func automaticStart(ctx context.Context, c vpn.NodeConfig, old string) (vpn.Engi
 		return nil, "", ctx.Err()
 	}
 	// Do not commit a replacement after a partially configured candidate.
-	if old != "" && reason == "setup" {
-		return nil, "", errors.New(setupRefusal)
+	if reason == "setup" || reason == "configuration" {
+		if old != "" {
+			return nil, "", replacementError(reason, newSysProbe().kernelTUN().Available)
+		}
+		reason = "setup"
 	}
 	e, _ = chooseEngine(newSysProbe())
 	if old != "" {

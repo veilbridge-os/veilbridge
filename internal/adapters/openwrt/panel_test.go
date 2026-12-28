@@ -27,7 +27,7 @@ func (e *panelEngine) Stats() (vpn.Stats, error) {
 		<-e.gate
 	}
 	if e.fail {
-		return vpn.Stats{}, errors.New("failed")
+		return vpn.Stats{RxBytes: 91, TxBytes: 92, DNSWarning: true, DataConfirmed: true}, errors.New("failed")
 	}
 	return vpn.Stats{RxBytes: int64(n), HandshakeAgeSec: 2}, nil
 }
@@ -51,7 +51,8 @@ func TestPanelSharedStats(t *testing.T) {
 		time.Sleep(time.Nanosecond)
 		e.fail = true
 		s, _ = m.Status(id)
-		if s.Active || s.LastError == "" || s.RxBytes != 0 || m.rulesConnection().State == core.ConnectionUp || e.reads.Load() != 2 {
+		c := m.rulesConnection()
+		if !s.Active || s.LastError != "cannot read tunnel statistics" || s.RxBytes != 0 || s.TxBytes != 0 || s.DataConfirmed || !s.DNSWarning || s.HandshakeAgeSec != -1 || c.State != core.ConnectionUp || c.Detail != s.LastError || c.HandshakeAgeSec != -1 || e.reads.Load() != 2 {
 			t.Fatal("failed read")
 		}
 		e.fail = false
@@ -150,4 +151,61 @@ func TestPanelFreshReplyAndStop(t *testing.T) {
 			t.Fatal("concurrent panel requests did not share read")
 		}
 	})
+}
+
+func TestPanelSlowFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &panelEngine{fail: true, gate: make(chan struct{})}
+		m, _ := newTestVPN(t, e)
+		id := activateSample(t, m)
+		m.setUp(id)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() { m.Status(id) })
+		}
+		time.Sleep(2 * time.Second)
+		close(e.gate)
+		wg.Wait()
+		if e.reads.Load() != 1 {
+			t.Fatal("waiters restarted timed-out read")
+		}
+		if err := m.Deactivate(id); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := m.Status(id)
+		if s.Active || s.LastError != "" || s.Restoring || m.rulesConnection().State != core.ConnectionNone {
+			t.Fatal("not off")
+		}
+	})
+}
+
+func TestPanelLateSwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &panelEngine{gate: make(chan struct{})}
+		m, _ := newTestVPN(t, e)
+		a, b := activateSample(t, m), importOther(t, m)
+		m.setUp(a)
+		done := make(chan core.RulesConnection, 1)
+		go func() { done <- m.rulesConnection() }()
+		synctest.Wait()
+		m.mu.Lock()
+		m.engine = &panelEngine{fail: true}
+		m.setUp(b)
+		m.mu.Unlock()
+		close(e.gate)
+		if c := <-done; c.NodeID != b || c.State != core.ConnectionUp || c.HandshakeAgeSec != -1 || c.Detail == "" {
+			t.Fatal("wrong session")
+		}
+	})
+}
+
+func TestReplacementAdvice(t *testing.T) {
+	for _, reason := range []string{"configuration", "setup"} {
+		for _, tun := range []bool{false, true} {
+			got := replacementError(reason, tun)
+			if got == nil || (got.Error() == setupRefusal) != (tun && reason == "configuration") {
+				t.Fatalf("%s tun=%v: %v", reason, tun, got)
+			}
+		}
+	}
 }

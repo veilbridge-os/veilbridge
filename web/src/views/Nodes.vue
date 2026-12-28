@@ -32,7 +32,8 @@ function statsFailed(row: NodeWithStatus) {
 const notice = ref('')
 let timer: ReturnType<typeof setInterval>
 function reason(message: string) {
-  if (message.includes('cannot read tunnel statistics')) return t('nodes.statsError')
+  if (message.includes('cannot read tunnel statistics')) return t('nodes.retryStats')
+  if (message.includes('tunnel interface lost')) return t('tiles.downTitle')
   if (message.includes('module setup failed: disconnect the active tunnel first'))
     return t('nodes.setupRefusal')
   if (message.includes('context canceled')) return t('nodes.cancelled')
@@ -52,7 +53,7 @@ function reason(message: string) {
     /\b(HeaderProtectionKey|PresharedKey|DNS|AllowedIPs|ListenPort|FwMark|Obfuscation|PersistentKeepalive|PrivateKey|PublicKey|Endpoint|Address|MTU|[ihs][1-5]|jc|jmin|jmax|random_trailers|disable_cookies|content_padding_addition|rekey_after_time|rekey_timeout|reject_after_time|keepalive_timeout|max_handshake_attempts)\b/i,
   )
   if (parameter) return t('nodes.invalid', { name: parameter[0] })
-  return message
+  return t('nodes.startError')
 }
 function warning(name: string) {
   if (name === 'DNS entry') return t('nodes.dnsSkipped')
@@ -159,6 +160,7 @@ function handshake(row: NodeWithStatus): string {
 function state(row: NodeWithStatus) {
   if (row.status?.attemptId || connecting.value === row.node.id)
     return t('nodes.connecting', { name: row.node.name })
+  if (statsFailed(row)) return t('nodes.statsError')
   if (row.status?.restoring) return t('nodes.restoring')
   if (!row.status?.active) return t('nodes.off')
   const age = row.status.handshakeAgeSec
@@ -206,7 +208,7 @@ onUnmounted(() => {
       <div v-for="item in row.node.warnings" :key="item">{{ warning(item) }}</div>
       <div v-if="row.status?.dnsWarning">{{ t('nodes.dnsWarning') }}</div>
       <el-button v-if="row.status?.previousId && !row.status.dataConfirmed && nodes.some(n => n.node.id === row.status?.previousId)" :disabled="!!busy || loading" @click="change(row.status.previousId, 'activate')">{{ t('nodes.back') }}</el-button>
-      <small v-if="row.status?.active">{{ t('nodes.handshake') }} · {{ handshake(row) }}</small>
+      <small v-if="row.status?.active && !statsFailed(row)">{{ t('nodes.handshake') }} · {{ handshake(row) }}</small>
       <p v-if="row.status?.lastError" class="failure">{{ reason(row.status.lastError) }}</p>
     </div>
     <div class="actions">

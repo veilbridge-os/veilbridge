@@ -258,7 +258,7 @@ const en = {
     storageHint: 'Less than 10% free means an update or a backup will no longer fit.',
     nodesTitle: 'Nodes',
     nodesCount: '{n} configured',
-    active: 'active',
+    active: 'enabled',
     standby: 'off',
     handshakeAgo: 'handshake {ago}',
     handshakeNever: 'no handshake yet',
@@ -340,6 +340,7 @@ const en = {
     off: 'Off',
     restoring: 'Waiting to reconnect',
     checking: 'Checking connection',
+    retryStats: 'Statistics are temporarily unavailable. The panel will check again automatically.',
     statsError: 'Could not check the tunnel status',
     setupRefusal:
       'The previous tunnel is still running. Disconnect it first to activate this profile.',
@@ -355,7 +356,7 @@ const en = {
     unsupported: 'The {name} option is unsupported',
     dnsTimeout: 'The DNS server did not respond in time. Try again.',
     unknownHost: 'Could not resolve the server name. Check the name and DNS settings.',
-    noTun: 'Switching requires TUN. The current tunnel is still connected.',
+    noTun: 'Switching requires TUN.',
     moduleDriver: 'Kernel module',
     goDriver: 'Go',
     fallback: {

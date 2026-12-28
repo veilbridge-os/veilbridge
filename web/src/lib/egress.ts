@@ -9,6 +9,7 @@ import type { NodeStatus, NodeWithStatus, RuleStatus, RulesStatus, SystemInfo } 
 
 export type TunnelState =
   | 'loading'
+  | 'unread' // running, statistics unavailable
   | 'unknown' // the list of nodes could not be read
   | 'none' // no nodes
   | 'off' // nodes, none chosen
@@ -82,6 +83,7 @@ export function tunnelState(i: {
     if (!i.rulesLoaded) return 'loading'
     return i.rules?.connection.state === 'none' ? 'off' : 'down'
   }
+  if (statusUnread(status)) return 'unread'
   if (i.tunnelUp) return 'up'
   // The router reports the direct address both for "past the tunnel" and for
   // "nothing came back": only egressCheck tells them apart.
@@ -97,7 +99,7 @@ export function tunnelState(i: {
   if (i.egressCheck !== 'failed') return 'checking'
   // "The server does not answer" needs a connection that was asked: one that
   // leads to the internet. Where it leads may be unknown.
-  if (statusUnread(status) || !leadsToInternet(i.rules?.connection.networks ?? [])) return 'blind'
+  if (!leadsToInternet(i.rules?.connection.networks ?? [])) return 'blind'
   const age = status.handshakeAgeSec
   return age < 0 || age > SILENT_AFTER_SEC ? 'silent' : 'blind'
 }
@@ -202,6 +204,8 @@ function works(r: RuleStatus): boolean {
   )
 }
 
+export const offloadingError = (reason?: string) => reason === 'flow-offloading'
+
 /** What happens to the traffic of the devices. A rule in the state "active" is
  * a route the kernel chose: the sentences say where the router sends the
  * traffic, and leave its arrival to the tunnel's own state. */
@@ -219,9 +223,10 @@ export function devicesSaid(st: RulesStatus | null, tunnel: TunnelState): Said {
   if (st.refusal && uses) return { type: 'error', key: 'tiles.devicesRefused', tech: st.refusal }
   if (st.error && uses) return { type: 'error', key: 'tiles.devicesBroken', tech: st.error }
   // A deleted rule is no longer listed and still acts until the next apply.
-  if (st.unapplied || st.applyError)
+  const flow = offloadingError(st.applyError)
+  if (!flow && (st.unapplied || st.applyError))
     return { type: 'warning', key: 'tiles.devicesUnapplied', tech: st.applyError }
-  if (!uses) return { type: 'warning', key: 'tiles.devicesDirect' }
+  if (!uses && !flow) return { type: 'warning', key: 'tiles.devicesDirect' }
 
   const blocked = through.filter((r) => r.state === 'blocked').length
   if (blocked)
@@ -232,6 +237,19 @@ export function devicesSaid(st: RulesStatus | null, tunnel: TunnelState): Said {
       count: blocked,
     }
   if (tunnel === 'silent') return { type: 'error', key: 'tiles.devicesSilent' }
+  const working = through.filter(works).length
+  // A rule another one decides is no trouble; one the router cannot answer for,
+  // or whose traffic leaks, is, whatever the wide rule beside it does.
+  const broken = through.some((r) => r.state === 'refused' || (r.state === 'partly' && !works(r)))
+  if (flow || st.offloading) {
+    if (broken)
+      return {
+        type: 'warning',
+        key: 'tiles.devicesPartly',
+        params: { ok: working, total: through.length },
+      }
+    return { type: 'warning', key: 'routes.offloadTitle' }
+  }
   const name = st.connection.name ?? ''
   // Networks that make up the internet between them are routed like any other
   // network of a connection: without a rule. Only 0.0.0.0/0 waits for one.
@@ -243,10 +261,6 @@ export function devicesSaid(st: RulesStatus | null, tunnel: TunnelState): Said {
     }
   if (!through.length) return { type: 'info', key: 'tiles.devicesOwnNets', params: { nets } }
 
-  const working = through.filter(works).length
-  // A rule another one decides is no trouble; one the router cannot answer for,
-  // or whose traffic leaks, is, whatever the wide rule beside it does.
-  const broken = through.some((r) => r.state === 'refused' || (r.state === 'partly' && !works(r)))
   if (!broken && through.some((r) => r.value === WHOLE_V4 && works(r))) {
     const v6 = through.some((r) => r.value === WHOLE_V6 && works(r))
     const except = all.some(

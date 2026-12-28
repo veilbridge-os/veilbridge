@@ -25,6 +25,7 @@ import (
 
 const ownerDir = "/var/run/veilbridge-awg"
 
+var errModuleConfig = errors.New("module configuration failed")
 var errModule = errors.New("module operation failed")
 
 // The inherited pipe holds one bounded record. Neither the command line
@@ -304,7 +305,7 @@ func (e *moduleEngine) UpContext(ctx context.Context, c vpn.NodeConfig) error {
 		return errModule
 	}
 	if _, err = invoke(ctx, record, "awg", "setconf", e.name, "/proc/self/fd/3"); err != nil {
-		return err
+		return errModuleConfig
 	}
 	addr := []string{"addr", "add", c.Address, "dev", e.name}
 	if p, err := netip.ParsePrefix(c.Address); err == nil && p.Bits() != p.Addr().BitLen() {
@@ -340,7 +341,7 @@ func (e *moduleEngine) UpContext(ctx context.Context, c vpn.NodeConfig) error {
 			_, err = invoke(ctx, peer, "awg", "addconf", e.name, "/proc/self/fd/3")
 			clear(peer)
 			if err != nil {
-				return err
+				return errModuleConfig
 			}
 		}
 	}
@@ -419,6 +420,9 @@ func tryModule(ctx context.Context, c vpn.NodeConfig, name string) (vpn.Engine, 
 		_ = e.Down()
 		if errors.Is(err, amneziawg.ErrProbe) || ctx.Err() != nil {
 			return nil, "", err
+		}
+		if errors.Is(err, errModuleConfig) {
+			return nil, "configuration", nil
 		}
 		return nil, "setup", nil
 	}

@@ -425,6 +425,10 @@ func routeFailure(rollback func() error, reason string) error {
 	return errors.New("cannot restore tunnel routes")
 }
 
+const statsUnavailable = "cannot read tunnel statistics"
+
+var errInterfaceLost = errors.New("tunnel interface lost")
+
 type panelSample struct {
 	ready   chan struct{}
 	started time.Time
@@ -442,9 +446,12 @@ func (m *vpnManager) panelLocked() {
 			m.mu.Unlock()
 			<-ready
 			m.mu.Lock()
-			continue
-		}
-		if p == nil || time.Since(p.started) >= time.Second {
+			// Share even a timeout with its waiters. A new generation
+			// must always read its own sample.
+			if m.panel != p {
+				continue
+			}
+		} else if p == nil || time.Since(p.started) >= time.Second {
 			p = &panelSample{ready: make(chan struct{}), started: time.Now()}
 			m.panel = p
 			e := m.engine
@@ -459,7 +466,7 @@ func (m *vpnManager) panelLocked() {
 			}
 		}
 		if e, ok := m.engine.(interface{ Present() bool }); ok && !e.Present() {
-			p.err = errors.New("tunnel interface lost")
+			p.err = errInterfaceLost
 		}
 		if p.err == nil && p.stats.HandshakeAgeSec >= 0 && !p.stats.DataConfirmed {
 			if e, ok := m.engine.(interface{ DataConfirmed() bool }); ok {
@@ -516,9 +523,10 @@ func (m *vpnManager) statusLocked(doc *config.Document, id string) core.NodeStat
 	}
 	if m.up == id {
 		s := m.panel.stats
-		if m.panel.err != nil {
+		if m.panel.err == errInterfaceLost {
 			st.Active = false
-			st.LastError = "cannot read tunnel statistics"
+			st.Restoring = doc.Settings.ActiveNodeID == id
+			st.LastError = errInterfaceLost.Error()
 			return st
 		}
 		if m.auto {
@@ -528,8 +536,12 @@ func (m *vpnManager) statusLocked(doc *config.Document, id string) core.NodeStat
 				st.Fallback = m.fallback
 			}
 		}
-		st.DataConfirmed = s.DataConfirmed
 		st.DNSWarning = s.DNSWarning
+		if m.panel.err != nil {
+			st.LastError = statsUnavailable
+			return st
+		}
+		st.DataConfirmed = s.DataConfirmed
 		if !s.DataConfirmed && findNode(doc, m.previous) >= 0 {
 			st.PreviousID = m.previous
 		}
@@ -660,11 +672,14 @@ func (m *vpnManager) rulesConnection() core.RulesConnection {
 	}
 	// Running. Whether it carries traffic is the kernel's answer per rule
 	// and the handshake's age here, not a verdict of the panel's.
-	if m.panel.err != nil {
-		c.Detail = m.panel.err.Error()
+	if m.panel.err == errInterfaceLost {
 		return c
 	}
 	c.State, c.Networks = core.ConnectionUp, m.upNets
+	if m.panel.err != nil {
+		c.Detail = statsUnavailable
+		return c
+	}
 	c.HandshakeAgeSec = int64(m.panel.stats.HandshakeAgeSec)
 	return c
 }

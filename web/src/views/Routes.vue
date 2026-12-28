@@ -31,6 +31,7 @@ import {
 import VbFailed from '@/components/VbFailed.vue'
 import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
+import { offloadingError } from '@/lib/egress'
 import { waitingRow } from '@/lib/ruleRow'
 import { useLive } from '@/stores/live'
 
@@ -71,7 +72,14 @@ onMounted(() => {
 onUnmounted(() => window.clearInterval(poll))
 
 const rules = computed<RuleStatus[]>(() => st.value?.rules ?? [])
-const conn = computed(() => st.value?.connection ?? null)
+const unread = computed(() => {
+  const c = st.value?.connection
+  return c?.state === 'up' && c.handshakeAgeSec < 0 && !!c.detail
+})
+const conn = computed(() => {
+  const c = st.value?.connection
+  return c && unread.value ? { ...c, detail: undefined } : (c ?? null)
+})
 const hasConn = computed(() => !!conn.value && conn.value.state !== 'none')
 /** A rule "through" can be made: there is a connection, and the device can
  * route into one. */
@@ -124,8 +132,8 @@ const connView = computed<ConnView | null>(() => {
     return {
       tag: 'warning',
       icon: 'clock',
-      word: t('routes.connSilent'),
-      fact: c.detail ? t('routes.connNoFact') : t('routes.connNever'),
+      word: unread.value ? t('tiles.statusUnreadShort') : t('routes.connSilent'),
+      fact: unread.value ? t('routes.connNoFact') : t('routes.connNever'),
     }
   }
   if (c.handshakeAgeSec > SILENT_AFTER_SEC) {
@@ -299,9 +307,7 @@ const refusal = computed(() => st.value?.refusal ?? '')
 const routingError = computed(() => st.value?.error ?? '')
 const protection = computed(() => !!st.value?.protection)
 const applyError = computed(() =>
-  protection.value || st.value?.applyError === 'flow-offloading'
-    ? ''
-    : (st.value?.applyError ?? ''),
+  protection.value || offloadingError(st.value?.applyError) ? '' : (st.value?.applyError ?? ''),
 )
 const unapplied = computed(() => !!st.value?.unapplied || !!applyError.value)
 const connDown = computed(() => conn.value?.state === 'down' && throughRules.value.length > 0)

@@ -54,7 +54,7 @@ for (const [name, over, want] of [
   [
     'no exit, the state could not be read',
     { egressCheck: 'failed', nodes: [node({ ...running, handshakeAgeSec: -1, lastError: 'denied' })] },
-    'blind',
+    'unread',
   ],
   [
     'no exit, its networks have not come',
@@ -291,4 +291,31 @@ test('confirmed emergency protection overrides tunnel success and pending edits'
   const unverified = status({ error: 'verification failed', rules: [whole()] })
   assert.equal(devicesSaid(unverified, 'up').key, 'tiles.devicesBroken')
   assert.equal(devicesSaid(status({ rules: [whole()] }), 'up').type, 'success')
+})
+
+test('unread statistics override an earlier exit and preserve protection', () => {
+  const failed = { ...running, handshakeAgeSec: -1, lastError: 'cannot read tunnel statistics' }
+  for (const tunnelUp of [true, false]) {
+    const state = tunnelState({ ...base, nodes: [node(failed)], tunnelUp, egressCheck: 'measured' })
+    assert.equal(state, 'unread')
+    assert.equal(devicesSaid(status({ protection: true }), state).key, 'tiles.devicesProtected')
+    assert.equal(devicesSaid(status({ rules: [through('blocked')] }), state).key, 'tiles.devicesBlocked')
+  }
+})
+
+test('offloading warns about bypass without exposing a service code', () => {
+  const flow = { rules: [whole()], offloading: true }
+  for (const over of [flow, { ...flow, unapplied: true, applyError: 'flow-offloading' }, { applyError: 'flow-offloading' }]) {
+    assert.deepEqual(devicesSaid(status(over), 'up'), { type: 'warning', key: 'routes.offloadTitle' })
+  }
+  for (const [extra, key] of [
+    [{ protection: true }, 'devicesProtected'],
+    [{ refusal: 'no interface' }, 'devicesRefused'],
+    [{ error: 'unknown' }, 'devicesBroken'],
+    [{ applyError: 'another error' }, 'devicesUnapplied'],
+    [{ rules: [through('blocked')] }, 'devicesBlocked'],
+    [{ rules: [through('refused')] }, 'devicesPartly'],
+  ]) assert.equal(devicesSaid(status({ ...flow, ...extra }), 'up').key, 'tiles.' + key)
+  assert.equal(devicesSaid(status(flow), 'silent').key, 'tiles.devicesSilent')
+  assert.equal(devicesSaid(null, 'unknown').key, 'tiles.devicesUnknown')
 })

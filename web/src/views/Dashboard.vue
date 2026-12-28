@@ -132,7 +132,9 @@ onMounted(() => {
 })
 onUnmounted(() => window.clearInterval(poll))
 
-const activeNode = computed(() => nodes.value?.find((x) => x.status?.active))
+const activeNode = computed(() =>
+  nodes.value?.find((x) => x.status?.active && !statusUnread(x.status)),
+)
 const loading = computed(() => system.value === null)
 
 const activeStatus = computed(() => activeNode.value?.status)
@@ -209,6 +211,12 @@ const emptyTile = computed(() => {
         action: t('tiles.openNodes'),
       }
     }
+    case 'unread':
+      return {
+        title: t('nodes.statsError'),
+        text: t('nodes.retryStats'),
+        action: t('tiles.openNodes'),
+      }
     case 'unknown':
       return { title: t('tiles.nodesUnknown'), text: '', action: t('tiles.openNodes') }
     default:
