@@ -25,12 +25,9 @@ start_service() {
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1
-	# Restart the service when its config changes (password set, nodes imported
-	# by another process), so the running daemon never lags behind on disk state.
+	# Keep explicit reloads for external edits. Do not trigger a reload on
+	# network changes: the panel writes this file itself, so procd could
+	# restart it during apply and roll back an unconfirmed change.
 	procd_set_param file "$CONF"
 	procd_close_instance
-}
-
-service_triggers() {
-	procd_add_reload_trigger "network"
 }

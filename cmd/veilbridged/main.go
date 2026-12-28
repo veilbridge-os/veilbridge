@@ -127,6 +127,7 @@ func main() {
 			log.Fatalf("set-password: %v", err)
 		}
 		log.Println("admin password set")
+		log.Println("If the panel is running, old sessions may still work. Finish any pending network change first, then restart the service to close them: /etc/init.d/veilbridge restart")
 		return
 	}
 

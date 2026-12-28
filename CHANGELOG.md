@@ -226,6 +226,11 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- **A network change is no longer undone by the panel's own restart.** After a
+  rule, a profile or a device name was saved, the next change of the network
+  settings restarted the panel, which undid that change before it could be
+  confirmed and dropped the tunnel for a moment. `veilbridged -set-password`
+  now says how to close the sessions that are still open.
 - **A way out when an interrupted change cannot be undone.** If the restore
   point is lost or damaged, `veilbridged -keep-current -force` on the router
   keeps the settings as they are now and lets you edit again. Check them first:
