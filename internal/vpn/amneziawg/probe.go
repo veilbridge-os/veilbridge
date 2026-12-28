@@ -54,7 +54,7 @@ func (t *trafficTun) start(ctx context.Context, dev *device.Device, d vpn.Dialer
 	}
 	peer.SendKeepalive()
 	if cfg.Restore {
-		t.dnsWarning = len(cfg.DNS) == 0
+		t.dnsWarning = len(parseAddrs(cfg.DNS)) == 0
 		return nil
 	}
 	deadline := time.Now().Add(30 * time.Second)
@@ -82,6 +82,11 @@ func (t *trafficTun) start(ctx context.Context, dev *device.Device, d vpn.Dialer
 	return ErrProbe
 }
 
+// ProbeDNS checks a socket pinned to the selected tunnel.
+func ProbeDNS(ctx context.Context, d vpn.Dialer, c vpn.NodeConfig) (bool, bool) {
+	return probeDNS(ctx, d, c)
+}
+
 // A failed resolver is a warning, even if a later one works. Bound
 // total probe time regardless of the number of supplied resolvers.
 func probeDNS(parent context.Context, d vpn.Dialer, cfg vpn.NodeConfig) (confirmed, warning bool) {
@@ -96,7 +101,10 @@ func probeDNS(parent context.Context, d vpn.Dialer, cfg vpn.NodeConfig) (confirm
 			break
 		}
 		addr, err := netip.ParseAddr(server)
-		if err != nil || addr == local || addr.Is4() != local.Is4() || !addr.IsGlobalUnicast() {
+		if err != nil || !resolver(server) {
+			continue
+		}
+		if addr == local || addr.Is4() != local.Is4() || !addr.IsGlobalUnicast() {
 			warning = true
 			continue
 		}

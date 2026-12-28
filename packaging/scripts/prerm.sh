@@ -27,6 +27,14 @@ if [ -x /etc/init.d/veilbridge ]; then
 	fi
 fi
 
+if [ -x /usr/bin/veilbridged ]; then
+ if [ "${1:-remove}" = "upgrade" ]; then
+  /usr/bin/veilbridged -cleanup-awg
+ elif ! /usr/bin/veilbridged -cleanup-awg; then
+  echo "veilbridge: could not remove the owned tunnel interface. Continuing routing cleanup. Reboot to clear the remaining interface." >&2
+ fi
+fi
+
 # A real removal also takes out the routing the panel put in the kernel (#47):
 # the rules that send marked traffic into the tunnel's table or refuse it, the
 # two tables, and the table that marks the traffic. Left behind, addresses a

@@ -59,6 +59,8 @@ type Node struct {
 // NodeStatus is the live state of a node. HandshakeAgeSec is the source of
 // truth for tunnel liveness (DESIGN §2, D-5) — not a ping, not an HTTP 200.
 type NodeStatus struct {
+	Driver        string `json:"driver,omitempty"`
+	Fallback      string `json:"fallback,omitempty"`
 	AttemptID     string `json:"attemptId,omitempty"`
 	DataConfirmed bool   `json:"dataConfirmed,omitempty"`
 	DNSWarning    bool   `json:"dnsWarning,omitempty"`

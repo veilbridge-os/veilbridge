@@ -1,16 +1,22 @@
 package amneziawg_test
 
 import (
+	"bytes"
+	"encoding/base64"
 	"testing"
 
 	"github.com/veilbridge-os/veilbridge/internal/core"
 	"github.com/veilbridge-os/veilbridge/internal/vpn/amneziawg"
 )
 
+func sampleKey(fill byte) string {
+	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{fill}, 32))
+}
+
 // A realistic AmneziaWG client .conf — obfuscation keys (Jc/Jmin/Jmax/S1/S2/
 // H1-H4) live in [Interface], the format the panels (NL/FI nodes) emit.
-const sampleConf = `[Interface]
-PrivateKey = aGVsbG9wcml2YXRla2V5ZXhhbXBsZWJhc2U2NHN0cmluZw==
+var sampleConf = `[Interface]
+PrivateKey = ` + sampleKey(3) + `
 Address = 10.8.1.2/32
 DNS = 1.1.1.1, 1.0.0.1
 Jc = 5
@@ -24,8 +30,8 @@ H3 = 3333333333
 H4 = 4044444444
 
 [Peer]
-PublicKey = c2VydmVycHVibGlja2V5ZXhhbXBsZWJhc2U2NHN0cmluZ2hlcmU=
-PresharedKey = cHJlc2hhcmVka2V5ZXhhbXBsZWJhc2U2NHN0cmluZ3ZhbHVl
+PublicKey = ` + sampleKey(4) + `
+PresharedKey = ` + sampleKey(5) + `
 Endpoint = 203.0.113.10:443
 AllowedIPs = 0.0.0.0/0
 PersistentKeepalive = 15
@@ -38,10 +44,10 @@ func TestParse(t *testing.T) {
 	}
 
 	if node.Name != "NetherlandsAWG" || node.Engine != core.EngineAmneziaWG {
-		t.Errorf("node meta wrong: %+v", node)
+		t.Error("wrong node metadata")
 	}
 	if node.Endpoint != "203.0.113.10:443" {
-		t.Errorf("endpoint = %q", node.Endpoint)
+		t.Error("wrong endpoint")
 	}
 	if node.ID == "" {
 		t.Error("node ID should be derived, got empty")
@@ -104,9 +110,9 @@ func TestToNodeConfig(t *testing.T) {
 	}
 	cfg := amneziawg.ToNodeConfig(node.Endpoint, sec)
 	if cfg.Endpoint != "203.0.113.10:443" || cfg.Address != "10.8.1.2/32" {
-		t.Errorf("config wrong: %+v", cfg)
+		t.Error("wrong config address or endpoint")
 	}
 	if cfg.PersistentKeepalive != 15 || cfg.Obfuscation["jc"] != "5" {
-		t.Errorf("config missing fields: %+v", cfg)
+		t.Error("config missing fields")
 	}
 }

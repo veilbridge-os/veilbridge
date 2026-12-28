@@ -79,7 +79,7 @@ func (r readOnlyProfiles) Update(change func(*config.Document) error) error {
 func importOther(t *testing.T, m *vpnManager) string {
 	t.Helper()
 	raw := strings.Replace(sampleConf, ":51820", ":51821", 1)
-	raw = strings.Replace(raw, "PrivateKey = ", "PrivateKey = alternate", 1)
+	raw = strings.Replace(raw, sampleKey(3), sampleKey(6), 1)
 	nodes, err := m.ImportConfig([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -495,5 +495,89 @@ func TestAWGUpgrade(t *testing.T) {
 				t.Fatal("upgrade status")
 			}
 		})
+	}
+}
+
+func TestStoredProfileRejectedBeforeEngine(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		old := &switchEngine{name: "awg0", next: &switchEngine{name: "vbawg1"}}
+		m, store := newTestVPN(t, old)
+		prior := ""
+		if !restore {
+			prior = activateSample(t, m)
+			if err := m.Activate(prior); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id := importOther(t, m)
+		if store.Update(func(d *config.Document) error {
+			opts := d.Nodes[findNode(d, id)].Secret.Obfuscation
+			opts["jmin"] = "hidden"
+			if restore {
+				d.Settings.ActiveNodeID = id
+			}
+			return nil
+		}) != nil {
+			t.Fatal("seed")
+		}
+		if restore {
+			if m.Restore() != nil {
+				t.Fatal("restore")
+			}
+			defer m.Deactivate(id)
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				if st, _ := m.Status(id); st.LastError != "" {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+		} else if m.Activate(id) == nil {
+			t.Fatal("started invalid replacement")
+		}
+		st, err := m.Status(id)
+		if err != nil || st.LastError != "invalid jmin" || st.Active {
+			t.Fatal("missing safe failure")
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if old.next.starts != 0 || old.next.stops != 0 || old.stops != 0 || restore && old.starts != 0 || !restore && !old.up {
+			t.Fatal("unexpected engine call")
+		}
+		doc, err := store.Load()
+		if err != nil || findNode(doc, id) < 0 || restore && doc.Settings.ActiveNodeID != id || !restore && doc.Settings.ActiveNodeID != prior {
+			t.Fatal("selection or profile lost")
+		}
+	}
+}
+
+func TestBatchLimitBeforeEngine(t *testing.T) {
+	for _, n := range []int{0, 1, 5} {
+		engine := &switchEngine{name: "awg0"}
+		m, store := newTestVPN(t, engine)
+		id := activateSample(t, m)
+		if store.Update(func(d *config.Document) error {
+			opts := d.Nodes[0].Secret.Obfuscation
+			opts["jc"] = []string{"128", "127", "", "", "", "123"}[n]
+			for _, k := range []string{"i1", "i2", "i3", "i4", "i5"}[:n] {
+				opts[k] = "<t>"
+			}
+			d.Settings.ActiveNodeID = id
+			return nil
+		}) != nil {
+			t.Fatal("seed")
+		}
+		if m.Activate(id) == nil {
+			t.Fatal("manual accepted")
+		}
+		for range 2 {
+			if _, err := m.bringBackOnce(id); err == nil {
+				t.Fatal("restore accepted")
+			}
+		}
+		st, err := m.Status(id)
+		if err != nil || !strings.Contains(st.LastError, "Jc") || engine.starts != 0 || engine.stops != 0 {
+			t.Fatal("unsafe batch reached engine or lost error")
+		}
 	}
 }

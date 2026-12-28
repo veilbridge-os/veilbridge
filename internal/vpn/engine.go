@@ -14,6 +14,8 @@ import (
 // DESIGN §5.2 and internal/config.NodeSecret.
 type NodeConfig struct {
 	Restore bool
+	// IgnoredOptions comes from import warnings, never from the wire or profile ID.
+	IgnoredOptions bool `json:"-"`
 	// PrivateKey of this peer (base64).
 	PrivateKey string
 	// PeerPublicKey of the server (base64).

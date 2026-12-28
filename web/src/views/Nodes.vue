@@ -31,18 +31,26 @@ function reason(message: string) {
   if (message.includes('context canceled')) return t('nodes.cancelled')
   if (message.includes('already in progress')) return t('nodes.busy')
   if (message.includes('same client identity')) return t('nodes.conflict')
+  if (message.includes('context deadline exceeded')) return t('nodes.dnsTimeout')
+  if (message.includes('cannot resolve Endpoint')) return t('nodes.unknownHost')
+  if (message.includes('cannot replace routed tunnel without TUN')) return t('nodes.noTun')
   if (message.includes('cannot start tunnel')) return t('nodes.startError')
   if (message.includes('routes')) return t('nodes.routeError')
   if (message.includes('cannot save') || message.includes('cannot disconnect'))
     return t('nodes.saveError')
   if (message.includes('did not complete the handshake')) return t('nodes.timeout')
+  const unsupported = message.match(/\b(AdvancedSecurity|Relay_?Key|Relay_?Path)\b/i)
+  if (unsupported) return t('nodes.unsupported', { name: unsupported[0] })
   const parameter = message.match(
-    /\b(HeaderProtectionKey|PersistentKeepalive|PrivateKey|PublicKey|Endpoint|Address|MTU|[ihs][1-5]|jc|jmin|jmax|random_trailers|disable_cookies|content_padding_addition|rekey_after_time|rekey_timeout|reject_after_time|keepalive_timeout|max_handshake_attempts)\b/i,
+    /\b(HeaderProtectionKey|PresharedKey|DNS|AllowedIPs|ListenPort|FwMark|Obfuscation|PersistentKeepalive|PrivateKey|PublicKey|Endpoint|Address|MTU|[ihs][1-5]|jc|jmin|jmax|random_trailers|disable_cookies|content_padding_addition|rekey_after_time|rekey_timeout|reject_after_time|keepalive_timeout|max_handshake_attempts)\b/i,
   )
   if (parameter) return t('nodes.invalid', { name: parameter[0] })
   return message
 }
 function warning(name: string) {
+  if (name === 'DNS entry') return t('nodes.dnsSkipped')
+  if (name === 'Extra brackets') return t('nodes.brackets')
+  if (name === 'Empty list item') return t('nodes.emptyItem')
   if (name === 'Address') return t('nodes.extra')
   if (name.startsWith('line ')) return t('nodes.unknown', { n: name.slice(5) })
   return t('nodes.ignored', { name })
@@ -181,6 +189,10 @@ onUnmounted(() => {
     <div>
       <strong>{{ row.node.name === 'amneziawg-node' ? row.node.endpoint : row.node.name }} · {{ row.node.id.slice(-4) }}</strong>
       <div role="status">{{ state(row) }}</div>
+      <div v-if="row.status?.driver">
+        {{ row.status.driver === 'module' ? t('nodes.moduleDriver') : t('nodes.goDriver') }}
+        <span v-if="row.status.fallback"> · {{ t(`nodes.fallback.${row.status.fallback}`) }}</span>
+      </div>
       <div v-for="item in row.node.warnings" :key="item">{{ warning(item) }}</div>
       <div v-if="row.status?.dnsWarning">{{ t('nodes.dnsWarning') }}</div>
       <el-button v-if="row.status?.previousId && !row.status.dataConfirmed && nodes.some(n => n.node.id === row.status?.previousId)" :disabled="!!busy || loading" @click="change(row.status.previousId, 'activate')">{{ t('nodes.back') }}</el-button>

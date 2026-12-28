@@ -1025,6 +1025,10 @@ components:
           type: boolean
         dnsWarning:
           type: boolean
+        driver:
+          type: string
+        fallback:
+          type: string
         handshakeAgeSec:
           format: int64
           type: integer

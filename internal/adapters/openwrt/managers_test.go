@@ -1,7 +1,9 @@
 package openwrt
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"net"
 	"net/http"
 	"os/exec"
@@ -63,14 +65,18 @@ func (stubDialer) DialContext(ctx context.Context, network, address string) (net
 	return nil, context.Canceled
 }
 
-const sampleConf = `[Interface]
-PrivateKey = aGVsbG9wcml2YXRla2V5ZXhhbXBsZWJhc2U2NHN0cmluZw==
+func sampleKey(fill byte) string {
+	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{fill}, 32))
+}
+
+var sampleConf = `[Interface]
+PrivateKey = ` + sampleKey(3) + `
 Address = 10.8.1.4/32
 DNS = 1.1.1.1
 Jc = 4
 
 [Peer]
-PublicKey = c2VydmVycHVibGlja2V5ZXhhbXBsZWJhc2U2NHN0cmluZ2hlcmU=
+PublicKey = ` + sampleKey(4) + `
 Endpoint = 203.0.113.20:51820
 AllowedIPs = 0.0.0.0/0
 `

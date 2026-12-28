@@ -1507,6 +1507,8 @@ export interface components {
             attemptId?: string;
             dataConfirmed?: boolean;
             dnsWarning?: boolean;
+            driver?: string;
+            fallback?: string;
             /** Format: int64 */
             handshakeAgeSec: number;
             lastError?: string;

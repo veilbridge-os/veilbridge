@@ -45,6 +45,9 @@ func (e *kernelEngine) Up(cfg vpn.NodeConfig) error { return e.UpContext(context
 func (e *kernelEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := Validate(cfg); err != nil {
+		return err
+	}
 	if e.dev != nil {
 		return fmt.Errorf("amneziawg: kernel engine already up (call Down first)")
 	}

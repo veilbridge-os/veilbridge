@@ -29,12 +29,14 @@ type profileStore interface {
 // vpnManager persists nodes in the config store and drives the active tunnel
 // through one selected engine. Candidates are temporary until commit.
 type vpnManager struct {
-	pending  *attempt
-	mu       sync.Mutex
-	store    profileStore
-	engine   vpn.Engine
-	kind     string
-	failures map[string]string
+	auto, closed bool
+	fallback     string
+	pending      *attempt
+	mu           sync.Mutex
+	store        profileStore
+	engine       vpn.Engine
+	kind         atomic.Value // stable interface mode for non-blocking system snapshots
+	failures     map[string]string
 	// router holds the tunnel's routing rules for any engine and routes a
 	// kernel engine's interface (#47). Nil only in tests that do not route:
 	// without it, traffic a rule marks for the tunnel leaves by the uplink.
@@ -65,7 +67,9 @@ type connectionRouter interface {
 }
 
 func newVPNManager(store *config.Store, engine vpn.Engine) *vpnManager {
-	return &vpnManager{store: store, engine: engine, kind: tunnelEngineKind(engine), failures: map[string]string{}, retry: 30 * time.Second}
+	m := &vpnManager{store: store, engine: engine, failures: map[string]string{}, retry: 30 * time.Second}
+	m.kind.Store(tunnelEngineKind(engine))
+	return m
 }
 
 func (m *vpnManager) ImportConfig(raw []byte) ([]core.Node, error) {
@@ -202,6 +206,9 @@ func (m *vpnManager) ActivateContext(ctx context.Context, id string) error {
 }
 
 func (m *vpnManager) activateLocked(parent context.Context, id string, restore bool) error {
+	if m.closed {
+		return context.Canceled
+	}
 	if err := parent.Err(); err != nil {
 		return err
 	}
@@ -216,10 +223,15 @@ func (m *vpnManager) activateLocked(parent context.Context, id string, restore b
 	if idx < 0 {
 		return core.ErrNodeNotFound
 	}
+	sn := doc.Nodes[idx]
+	if err := amneziawg.Validate(amneziawg.ToNodeConfig(sn.Endpoint, sn.Secret)); err != nil {
+		m.failures[id] = err.Error()
+		return err
+	}
 	if m.up == id {
+		delete(m.failures, id)
 		return nil
 	}
-	sn := doc.Nodes[idx]
 	ctx, cancel := context.WithCancel(parent)
 	a := &attempt{restore: restore, id: id, token: rand.Text(), cancel: cancel, done: make(chan struct{})}
 	m.pending = a
@@ -245,29 +257,47 @@ type liveRouter interface {
 func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.StoredNode, restore bool) error {
 	cfg := amneziawg.ToNodeConfig(sn.Endpoint, sn.Secret)
 	cfg.Restore = restore
+	cfg.IgnoredOptions = len(sn.Warnings) > 0
 	next := m.engine
 	switching := m.up != ""
 	if switching {
 		i := findNode(doc, m.up)
 		factory, ok := m.engine.(candidateFactory)
-		if i < 0 || !ok {
+		if i < 0 || !ok && !m.auto {
 			return errors.New("cannot isolate the candidate")
 		}
 		old := doc.Nodes[i]
 		if amneziawg.SameClient(old.Secret.PrivateKey, cfg.PrivateKey) {
 			return errors.New("same client identity: disconnect first")
 		}
-		next = factory.Candidate()
-		if next == nil || next == m.engine || tunnelEngineKind(next) != m.kind {
-			return errors.New("cannot isolate the candidate")
+		if !m.auto {
+			next = factory.Candidate()
+			if next == nil || next == m.engine || tunnelEngineKind(next) != m.kind.Load() {
+				return errors.New("cannot isolate the candidate")
+			}
 		}
+	}
+	var oldName, reason string
+	if ie, ok := m.engine.(vpn.InterfaceEngine); switching && ok {
+		oldName = ie.TunName()
 	}
 	// Restores publish the route immediately while the handshake retries.
 	// Single owner until cleanup. Readers continue using the selected
 	// engine. Reacquiring mu and checking ctx is the commit boundary.
 	m.mu.Unlock()
-	err := startEngine(ctx, next, cfg)
+	var err error
+	if m.auto {
+		next, reason, err = automaticStart(ctx, cfg, oldName)
+	} else {
+		err = startEngine(ctx, next, cfg)
+	}
 	m.mu.Lock()
+	if next == nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
 	if ctx.Err() != nil {
 		_ = next.Down()
 		return ctx.Err()
@@ -286,12 +316,15 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 		}
 	}()
 	stats, err := next.Stats()
-	if !restore && (err != nil || stats.HandshakeAgeSec < 0) {
+	if (!restore || m.auto && reason == "") && (err != nil || stats.HandshakeAgeSec < 0) {
 		return amneziawg.ErrProbe
 	}
 	rollback, err := m.routeCandidate(next, cfg.AllowedIPs)
 	if err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, rollback())
 	}
 	if err := m.store.Update(func(d *config.Document) error {
 		i := findNode(d, sn.ID)
@@ -306,9 +339,14 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 	}
 	previous := m.engine
 	m.engine = next
+	m.kind.Store(tunnelEngineKind(next))
+	m.fallback = reason
 	m.cancelRestore()
 	m.previous = m.up
 	m.setUp(sn.ID)
+	if _, ok := next.(interface{ Present() bool }); ok {
+		go m.watchLink(next)
+	}
 	m.upNets = connectionNetworks(next, cfg.AllowedIPs)
 	committed = true
 	if switching {
@@ -328,13 +366,14 @@ func (m *vpnManager) routeCandidate(next vpn.Engine, allowed []string) (func() e
 	if dev == "" {
 		return nil, errors.New("missing tunnel interface")
 	}
-	if m.up == "" {
+	oldEngine, routed := m.engine.(vpn.InterfaceEngine)
+	if m.up == "" || !routed {
 		if err := m.router.Up(dev, allowed); err != nil {
 			return nil, routeFailure(m.router.Down, "cannot install tunnel routes")
 		}
 		return m.router.Down, nil
 	}
-	old := m.engine.(vpn.InterfaceEngine).TunName()
+	old := oldEngine.TunName()
 	router, ok := m.router.(liveRouter)
 	if !ok || old == dev || old == "" || m.router.Verify() != nil {
 		return nil, errors.New("cannot switch routes safely")
@@ -412,6 +451,13 @@ func (m *vpnManager) statusLocked(doc *config.Document, id string) core.NodeStat
 		if err != nil {
 			st.LastError = "cannot read tunnel statistics"
 			return st
+		}
+		if m.auto {
+			st.Driver = "module"
+			if m.fallback != "" {
+				st.Driver = "go"
+				st.Fallback = m.fallback
+			}
 		}
 		st.DataConfirmed = s.DataConfirmed
 		st.DNSWarning = s.DNSWarning
@@ -503,7 +549,7 @@ var errNoInterface = errors.New("openwrt: the connection runs as a program witho
 // routingRefusal is why rules through the connection cannot work with this
 // engine at all, or nil.
 func (m *vpnManager) routingRefusal() error {
-	if m.kind != core.TunnelEngineKernel {
+	if m.kind.Load() != core.TunnelEngineKernel {
 		return errNoInterface
 	}
 	return nil
@@ -602,6 +648,9 @@ func (m *vpnManager) Restore() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var err error
+	if m.auto && m.up == "" && m.pending == nil {
+		err = CleanupModules()
+	}
 	if e := m.ensureRules(); e != nil {
 		err = fmt.Errorf("openwrt: tunnel rules: %w", e)
 	}

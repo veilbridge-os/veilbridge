@@ -315,3 +315,48 @@ func TestOptionConflicts(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchDomainWarning(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, dns string
+			reply     bool
+		}{
+			{"last", "192.0.2.1, corp.example", true},
+			{"first", "corp.example, 192.0.2.1", true},
+			{"missing", "corp.example", false},
+			{"silent", "192.0.2.3, corp.example", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				raw := strings.Replace(string(awgtest.Profile(t, "", "")), "DNS=192.0.2.1", "DNS="+tc.dns, 1)
+				n, s, err := Parse("", []byte(raw))
+				if err != nil || len(n.Warnings) != 1 || n.Warnings[0] != "DNS entry" {
+					t.Fatal("missing import warning")
+				}
+				cfg := ToNodeConfig(n.Endpoint, s)
+				cfg.Restore = restore
+				cfg.AllowedIPs = []string{"192.0.2.0/24"}
+				e := NewNetstackEngine()
+				defer e.Down()
+				if err := e.Up(cfg); err != nil {
+					t.Fatal("start failed")
+				}
+				st, err := e.Stats()
+				if err != nil || st.DataConfirmed != (!restore && tc.reply) || st.DNSWarning != (!tc.reply && (!restore || tc.name == "missing")) {
+					t.Fatal("wrong initial DNS or traffic status")
+				}
+				if restore {
+					d, _ := e.Dialer()
+					ok, warn := probeDNS(context.Background(), d, cfg)
+					if ok != tc.reply || warn == tc.reply {
+						t.Fatal("wrong resolver result")
+					}
+					st, err = e.Stats()
+					if err != nil || st.DataConfirmed != tc.reply {
+						t.Fatal("wrong restored traffic status")
+					}
+				}
+			})
+		}
+	}
+}

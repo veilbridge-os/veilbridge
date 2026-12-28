@@ -24,7 +24,9 @@ import (
 // M1.7): see chooseEngine.
 func New(configPath string) core.Adapter {
 	engine, _ := chooseEngine(newSysProbe())
-	return NewWithEngine(configPath, engine, "openwrt")
+	a := NewWithEngine(configPath, engine, "openwrt")
+	a.vpn.auto = true
+	return a
 }
 
 // chooseEngine picks the tunnel engine from what the device can actually do.

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,66 +37,19 @@ func option(key, value string) (string, string, error) {
 		if strings.ReplaceAll(wire, "_", "") != key && wire != key {
 			continue
 		}
-		switch wire {
-		case "disable_cookies", "random_trailers":
+		if wire == "disable_cookies" || wire == "random_trailers" {
 			switch strings.ToLower(value) {
 			case "on", "true", "1", "yes":
 				value = "true"
 			case "off", "false", "0", "no":
 				value = "false"
 			default:
-				return "", "", fmt.Errorf("invalid %s switch", wire)
-			}
-		case "header_protection_key":
-			if _, err := b64ToHex(value); err != nil {
-				return "", "", fmt.Errorf("invalid HeaderProtectionKey")
-			}
-		case "i1", "i2", "i3", "i4", "i5":
-			if err := validatePacket(wire, value); err != nil {
-				return "", "", err
-			}
-		case "jc", "jmin", "jmax", "s1", "s2", "s3", "s4":
-			if n, err := strconv.ParseUint(value, 10, 16); err != nil || n > 9000 || (wire == "jc" && n > 128) {
-				return "", "", fmt.Errorf("unsupported %s size", wire)
-			}
-		default:
-			var r device.UintRange
-			if r.FromString(value) != nil {
-				return "", "", fmt.Errorf("invalid %s number or range", wire)
+				return wire, "", fmt.Errorf("invalid %s switch", wire)
 			}
 		}
 		return wire, value, nil
 	}
 	return "", "", nil
-}
-
-// The upstream parser skips text between tags. Refuse it explicitly.
-func validatePacket(wire, value string) error {
-	for tail := value; tail != ""; {
-		tag, rest, ok := strings.Cut(tail, ">")
-		if !ok || !strings.HasPrefix(tag, "<") || len(strings.Fields(tag)) > 2 {
-			return fmt.Errorf("invalid %s packet", wire)
-		}
-		fields := strings.Fields(tag[1:])
-		if len(fields) == 0 {
-			return fmt.Errorf("empty %s packet tag", wire)
-		}
-		switch fields[0] {
-		case "r", "rc", "rd":
-			if len(fields) != 2 {
-				return fmt.Errorf("invalid %s packet length", wire)
-			}
-			if n, err := strconv.ParseUint(fields[1], 10, 16); err != nil || n > 9000 {
-				return fmt.Errorf("unsupported %s packet length", wire)
-			}
-		case "b", "t", "d", "ds", "dz":
-		default:
-			return fmt.Errorf("unsupported %s packet tag", wire)
-		}
-		tail = strings.TrimSpace(rest)
-	}
-
-	return nil
 }
 
 // Parse accepts a single-peer client profile.
@@ -125,6 +79,9 @@ func Parse(name string, raw []byte) (core.Node, config.NodeSecret, error) {
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			if strings.HasPrefix(line, "[[") || strings.HasSuffix(line, "]]") {
+				warnings = append(warnings, "Extra brackets")
+			}
 			section = strings.ToLower(strings.Trim(line, "[]"))
 			if (section != "peer" && section != "interface") || seen[section] {
 				return core.Node{}, config.NodeSecret{}, fmt.Errorf("unsupported or duplicate section on line %d", lineNo)
@@ -146,14 +103,42 @@ func Parse(name string, raw []byte) (core.Node, config.NodeSecret, error) {
 		}
 		seen[section+"."+key] = true
 
+		switch key {
+		case "relaykey", "relaypath", "relay_key", "relay_path":
+			return core.Node{}, config.NodeSecret{}, fmt.Errorf("unsupported %s", key)
+		}
+		switch key {
+		case "advancedsecurity":
+			if !strings.EqualFold(val, "off") && !strings.EqualFold(val, "on") {
+				return core.Node{}, config.NodeSecret{}, fmt.Errorf("unsupported AdvancedSecurity")
+			}
+			warnings = append(warnings, "AdvancedSecurity")
+			continue
+		case "fwmark":
+			if _, err := strconv.ParseUint(val, 0, 32); err != nil && val != "" && !strings.EqualFold(val, "off") {
+				return core.Node{}, config.NodeSecret{}, fmt.Errorf("invalid FwMark")
+			}
+			warnings = append(warnings, "FwMark")
+			continue
+		case "address", "dns", "allowedips":
+			if strings.HasSuffix(val, ",") {
+				warnings = append(warnings, "Empty list item")
+			}
+		}
 		switch section {
 		case "interface":
 			switch key {
+			case "persistentkeepalive":
+				warnings = append(warnings, "PersistentKeepalive")
+			case "publickey", "endpoint":
+				warnings = append(warnings, key)
+			case "presharedkey", "allowedips":
+				return core.Node{}, config.NodeSecret{}, fmt.Errorf("misplaced %s", key)
 			case "privatekey":
 				sec.PrivateKey = val
 			case "address":
 				addresses := splitCSV(val)
-				if len(addresses) == 0 {
+				if len(addresses) == 0 || !validAddress(addresses[0]) {
 					return core.Node{}, config.NodeSecret{}, fmt.Errorf("invalid Address")
 				}
 				sec.Address = addresses[0]
@@ -161,23 +146,31 @@ func Parse(name string, raw []byte) (core.Node, config.NodeSecret, error) {
 					warnings = append(warnings, "Address")
 				}
 			case "dns":
-				sec.DNS = splitCSV(val)
+				if val != "" {
+					sec.DNS = splitCSV(val)
+					if skippedDNS(sec.DNS) {
+						warnings = append(warnings, "DNS entry")
+					}
+				}
 			case "listenport":
+				if _, err := strconv.ParseUint(val, 10, 16); err != nil && val != "" && !strings.EqualFold(val, "off") {
+					return core.Node{}, config.NodeSecret{}, fmt.Errorf("invalid ListenPort")
+				}
 				warnings = append(warnings, "ListenPort")
 			case "table":
 				warnings = append(warnings, "Table")
 			case "mtu":
-				mtu, err := strconv.Atoi(val)
+				mtu, err := strconv.ParseUint(val, 10, 16)
 				if err != nil || mtu < 576 || mtu > 9000 {
 					return core.Node{}, config.NodeSecret{}, fmt.Errorf("invalid MTU")
 				}
-				sec.MTU = mtu
+				sec.MTU = int(mtu)
 			default:
 				if (key == "s3" || key == "s4") && val == "" {
 					continue
 				}
 				wire, v, err := option(key, val)
-				if wire == "" && err == nil {
+				if wire == "" {
 					warnings = append(warnings, fmt.Sprintf("line %d", lineNo))
 					continue
 				}
@@ -190,15 +183,29 @@ func Parse(name string, raw []byte) (core.Node, config.NodeSecret, error) {
 				sec.Obfuscation[wire] = v
 			}
 		case "peer":
+			if field, _, _ := option(key, val); field != "" {
+				warnings = append(warnings, field)
+				continue
+			}
 			switch key {
+			case "dns", "mtu", "listenport", "table":
+				warnings = append(warnings, key)
+			case "privatekey", "address":
+				return core.Node{}, config.NodeSecret{}, fmt.Errorf("misplaced %s", key)
 			case "publickey":
 				sec.PeerPublicKey = val
 			case "presharedkey":
+				if val == "" {
+					warnings = append(warnings, "PresharedKey")
+				}
 				sec.PresharedKey = val
 			case "endpoint":
 				endpoint = val
 			case "allowedips":
 				sec.AllowedIPs = splitCSV(val)
+				if len(sec.AllowedIPs) == 0 {
+					warnings = append(warnings, "AllowedIPs")
+				}
 			case "persistentkeepalive":
 				var r device.UintRange
 				if r.FromString(val) != nil {
@@ -234,12 +241,12 @@ func Parse(name string, raw []byte) (core.Node, config.NodeSecret, error) {
 	}
 	host, port, err := net.SplitHostPort(endpoint)
 	number, portErr := strconv.ParseUint(port, 10, 16)
-	if err != nil || host == "" || portErr != nil || number == 0 {
+	if err != nil || host == "" || portErr != nil || number == 0 || strings.HasPrefix(endpoint, "[") && !strings.Contains(host, ":") {
 		return core.Node{}, config.NodeSecret{}, fmt.Errorf("amneziawg: invalid endpoint")
 	}
 
 	endpoint = net.JoinHostPort(host, strconv.FormatUint(number, 10))
-	if err := validateOptions(sec.Obfuscation); err != nil {
+	if err := Validate(ToNodeConfig(endpoint, sec)); err != nil {
 		return core.Node{}, config.NodeSecret{}, err
 	}
 	if name == "" {
@@ -297,12 +304,16 @@ func ProfileID(endpoint string, sec config.NodeSecret) string {
 	return hex.EncodeToString(sum[:12])
 }
 
+func skippedDNS(list []string) bool {
+	return slices.ContainsFunc(list, func(s string) bool { return !resolver(s) })
+}
+
 func splitCSV(s string) []string {
 	parts := strings.Split(s, ",")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
 		}
 	}
 	return out
@@ -319,7 +330,7 @@ func SameClient(a, b string) bool {
 	return err == nil && other == nil && left.FromHex(x) == nil && right.FromHex(y) == nil && left.Equals(right)
 }
 
-func validateOptions(opts map[string]string) error {
+func validateOptions(opts map[string]string, sizes map[string]int) error {
 	var headers [4]device.UintRange
 	for i, k := range []string{"h1", "h2", "h3", "h4"} {
 		value := opts[k]
@@ -335,15 +346,12 @@ func validateOptions(opts map[string]string) error {
 			}
 		}
 	}
-	min, _ := strconv.Atoi(opts["jmin"])
-	max, _ := strconv.Atoi(opts["jmax"])
-	if min > max {
+	if sizes["jmin"] > sizes["jmax"] {
 		return fmt.Errorf("Jmin exceeds Jmax")
 	}
 	if _, ok := opts["header_protection_key"]; ok {
 		for _, k := range []string{"s1", "s2", "s3", "s4"} {
-			size, _ := strconv.Atoi(opts[k])
-			if size < device.HeaderCipherNonceSize {
+			if sizes[k] < device.HeaderCipherNonceSize {
 				return fmt.Errorf("HeaderProtectionKey requires %s padding", k)
 			}
 		}

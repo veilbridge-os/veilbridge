@@ -47,7 +47,14 @@ func main() {
 	migrate := flag.Bool("migrate-routing", false, "import the applied rules on first upgrade")
 	boot := flag.Bool("boot-routing", false, "load the last applied routing policy before forwarding")
 	release := flag.Bool("release-routing", false, "remove routing protection and allow direct traffic")
+	cleanup := flag.Bool("cleanup-awg", false, "remove owned module interfaces after service stop")
 	flag.Parse()
+	if *cleanup && flag.NFlag() == 1 && flag.NArg() == 0 {
+		if openwrt.CleanupModules() != nil {
+			log.Fatal("module cleanup failed")
+		}
+		return
+	}
 	if *boot || *migrate || *release {
 		invalid := flag.NArg() != 0
 		flag.Visit(func(f *flag.Flag) {
@@ -229,6 +236,9 @@ func main() {
 	// SIGKILL 5 s after SIGTERM, so stay well inside that.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	if a, ok := adapter.(interface{ Shutdown() }); ok {
+		a.Shutdown()
+	}
 	if err := httpSrv.Shutdown(ctx); err != nil {
 		log.Printf("shutdown (live streams may have been cut): %v", err)
 	}

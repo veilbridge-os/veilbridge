@@ -43,6 +43,9 @@ func (e *netstackEngine) Up(cfg vpn.NodeConfig) error { return e.UpContext(conte
 func (e *netstackEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := Validate(cfg); err != nil {
+		return err
+	}
 	if e.dev != nil {
 		return fmt.Errorf("amneziawg: engine already up (call Down first)")
 	}
@@ -249,9 +252,8 @@ func parseAddrOnly(cidrOrAddr string) (netip.Addr, error) {
 func parseAddrs(list []string) []netip.Addr {
 	out := make([]netip.Addr, 0, len(list))
 	for _, s := range list {
-		a, err := netip.ParseAddr(strings.TrimSpace(s))
-		if err == nil {
-			out = append(out, a)
+		if resolver(s) {
+			out = append(out, netip.MustParseAddr(s))
 		}
 	}
 	return out
