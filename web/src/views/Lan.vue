@@ -26,6 +26,14 @@ import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
 import { useDuration } from '@/lib/duration'
+import {
+  type AddressForm,
+  addressOf,
+  follow,
+  type HandoutForm,
+  handoutOf,
+  sameForm,
+} from '@/lib/lanForm'
 import { refreshStaged, submitDraft, useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
@@ -209,8 +217,13 @@ const poolLastShort = computed(() => {
 // one of these.
 const LEASE_CHOICES = [3600, 43200, 86400]
 
-const handoutForm = ref({ enabled: true, first: '', last: '', leaseSeconds: 43200 })
-const lanForm = ref({ address: '', netmask: '' })
+const handoutForm = ref<HandoutForm>({
+  enabled: true,
+  first: '',
+  last: '',
+  leaseSeconds: 43200,
+})
+const lanForm = ref<AddressForm>({ address: '', netmask: '' })
 
 const leaseOptions = computed(() => {
   const own = handout.value?.leaseSeconds ?? 0
@@ -225,38 +238,47 @@ function leaseLabel(sec: number): string {
   return fmtDuration(sec)
 }
 
-/** Fill both forms from the device, and refill them whenever the device's own
- * values change — but never while the operator has a draft in flight or is
- * typing on top of a live transaction, which would throw their input away. */
+// What the device holds, the draft counted in: what the forms are filled from
+// and what "changed" is measured against.
+const heldHandout = computed(() => (handout.value ? handoutOf(handout.value) : null))
+const heldLAN = computed(() =>
+  addressOf({ address: routerAddress.value, netmask: netmask.value }, staged.value),
+)
+let filledHandout = handoutForm.value
+let filledLAN = lanForm.value
+
+/** Forget what was typed: the next reading fills both forms. */
+function untouch() {
+  filledHandout = handoutForm.value
+  filledLAN = lanForm.value
+}
+
 watch(
-  [() => lan.value, draftCount],
-  ([status, drafts]) => {
-    if (!status || drafts > 0 || busy.value) return
-    handoutForm.value = {
-      enabled: status.handout.enabled,
-      first: status.handout.first ?? '',
-      last: status.handout.last ?? '',
-      leaseSeconds: status.handout.leaseSeconds || 43200,
-    }
-    lanForm.value = { address: routerAddress.value, netmask: netmask.value }
+  [heldHandout, heldLAN],
+  ([held, address]) => {
+    if (!held) return
+    const h = follow(handoutForm.value, filledHandout, held)
+    handoutForm.value = h.form
+    filledHandout = h.filled
+    const l = follow(lanForm.value, filledLAN, address)
+    lanForm.value = l.form
+    filledLAN = l.filled
   },
   { immediate: true },
 )
 
-const handoutChanged = computed(() => {
-  const h = handout.value
-  if (!h) return false
-  return (
-    handoutForm.value.enabled !== h.enabled ||
-    handoutForm.value.first !== (h.first ?? '') ||
-    handoutForm.value.last !== (h.last ?? '') ||
-    handoutForm.value.leaseSeconds !== (h.leaseSeconds || 43200)
-  )
-})
-
-const lanChanged = computed(
-  () => lanForm.value.address !== routerAddress.value || lanForm.value.netmask !== netmask.value,
+// The draft changed, here or in another tab: the reading above is about the
+// previous one.
+watch(
+  () => review.value.version,
+  () => void load(),
 )
+
+const handoutChanged = computed(
+  () => !!heldHandout.value && !sameForm(handoutForm.value, heldHandout.value),
+)
+
+const lanChanged = computed(() => !sameForm(lanForm.value, heldLAN.value))
 
 // --- refusals ------------------------------------------------------------
 
@@ -396,6 +418,7 @@ async function discard(event: MouseEvent) {
   clearMessages()
   try {
     if (!(await submitDraft(rendered(event), 'discard'))) return
+    untouch()
   } catch (e) {
     handoutError.value = e instanceof Error ? e.message : String(e)
   }

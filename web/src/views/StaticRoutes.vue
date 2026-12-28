@@ -23,6 +23,7 @@ import VbFailed from '@/components/VbFailed.vue'
 import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
+import { placeRefusal } from '@/lib/refusal'
 import { refreshStaged, submitDraft, useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
@@ -165,22 +166,23 @@ const BAD: Record<Field, () => string> = {
  * sentence and a one-click way out, so it is told apart from a typo. */
 const clashed = ref(false)
 
-/** place puts a refusal at the field the device named (#28), as this panel's
- * sentence and, on the next line, the device's own words. False when it named none. */
-function place(e: unknown, into: Record<string, string>): boolean {
-  if (!(e instanceof ApiError)) return false
-  const field = (Object.keys(BAD) as Field[]).find((f) => e.fields[f])
-  if (!field) return false
-  const said = e.fields[field] ?? ''
-  clashed.value = field === 'target' && /already/.test(said)
-  const human = clashed.value ? t('rt.bad.clash') : BAD[field]()
-  into[field] = `${human}\n${t('rt.deviceSaid', { detail: said })}`
-  return true
-}
-
-function failure(e: unknown): string {
+/** refuse puts a refusal at the field the device named (#28), as this panel's
+ * sentence and, on the next line, the device's own words. What it says about a
+ * field that is not on screen, or about the entry itself, comes back as the
+ * message for the window. */
+function refuse(e: unknown, into: Record<string, string> = {}, shown: Field[] = []): string {
   if (e instanceof ApiError && e.status === 409) return t('rt.busyHint')
-  return e instanceof Error ? e.message : String(e)
+  const r =
+    e instanceof ApiError ? placeRefusal(e.fields, Object.keys(BAD) as Field[], shown) : null
+  if (!r) return e instanceof Error ? e.message : String(e)
+  clashed.value = r.at === 'target' && /already/.test(r.said)
+  const human = clashed.value ? t('rt.bad.clash') : BAD[r.key]()
+  // Only a window can be closed; the list says it without that advice.
+  const reopen = r.key === 'id' && shown.length ? ` ${t('rt.reopen')}` : ''
+  const words = `${human}${reopen}\n${t('rt.deviceSaid', { detail: r.said })}`
+  if (!r.at) return words
+  into[r.at] = words
+  return ''
 }
 
 const listError = ref('')
@@ -192,7 +194,7 @@ async function run(key: string, fn: () => Promise<unknown>) {
   try {
     await fn()
   } catch (e) {
-    listError.value = failure(e)
+    listError.value = refuse(e)
   } finally {
     working.value = ''
     if (key !== 'discard') await refreshStaged()
@@ -293,7 +295,13 @@ async function save() {
     })
     open.value = false
   } catch (e) {
-    if (!place(e, errors.value)) formError.value = failure(e)
+    formError.value = refuse(e, errors.value, [
+      'target',
+      'gateway',
+      'interface',
+      'name',
+      ...(advanced.value ? (['metric'] as const) : []),
+    ])
   } finally {
     saving.value = false
     await refreshStaged()
@@ -363,7 +371,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       <el-alert v-if="busy" type="warning" :closable="false" show-icon :title="t('rt.busyTitle')" :description="t('rt.busyHint')">
         <template #icon><VbIcon name="clock" size="sm" /></template>
       </el-alert>
-      <el-alert v-if="listError" type="error" :closable="false" show-icon :title="t('rt.refused')" :description="listError" />
+      <el-alert v-if="listError" class="vb-lines" type="error" :closable="false" show-icon :title="t('rt.refused')" :description="listError" />
 
       <el-card shadow="never">
         <template v-if="routes.length" #header>
@@ -530,7 +538,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           <el-switch v-model="form.enabled" :active-text="t('rt.on')" :aria-label="t('rt.on')" />
         </VbField>
       </el-form>
-      <el-alert v-if="formError" type="error" :closable="false" show-icon :title="t('rt.refused')" :description="formError" />
+      <el-alert v-if="formError" class="vb-lines" type="error" :closable="false" show-icon :title="t('rt.refused')" :description="formError" />
       <template #footer>
         <el-button @click="open = false">{{ t('rt.cancel') }}</el-button>
         <el-button type="primary" :loading="saving" :disabled="busy" @click="save">{{ t('rt.save') }}</el-button>

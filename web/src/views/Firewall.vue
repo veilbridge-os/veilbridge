@@ -26,6 +26,7 @@ import VbFailed from '@/components/VbFailed.vue'
 import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
+import { placeRefusal } from '@/lib/refusal'
 import { refreshStaged, submitDraft, useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
@@ -243,19 +244,21 @@ const BAD: Record<Field, () => string> = {
   id: () => t('fw.bad.id'),
 }
 
-/** place puts a refusal at the field the device named (#28), as this panel's
- * sentence and, on the next line, the device's own words. False when it named none. */
-function place(e: unknown, into: Record<string, string>): boolean {
-  if (!(e instanceof ApiError)) return false
-  const field = (Object.keys(BAD) as Field[]).find((f) => e.fields[f])
-  if (!field) return false
-  into[field] = `${BAD[field]()}\n${t('fw.deviceSaid', { detail: e.fields[field] })}`
-  return true
-}
-
-function failure(e: unknown): string {
+/** refuse puts a refusal at the field the device named (#28), as this panel's
+ * sentence and, on the next line, the device's own words. What it says about a
+ * field that is not on screen, or about the entry itself, comes back as the
+ * message for the window. */
+function refuse(e: unknown, into: Record<string, string> = {}, shown: Field[] = []): string {
   if (e instanceof ApiError && e.status === 409) return t('fw.busyHint')
-  return e instanceof Error ? e.message : String(e)
+  const r =
+    e instanceof ApiError ? placeRefusal(e.fields, Object.keys(BAD) as Field[], shown) : null
+  if (!r) return e instanceof Error ? e.message : String(e)
+  // Only a window can be closed; the list says it without that advice.
+  const reopen = r.key === 'id' && shown.length ? ` ${t('fw.reopen')}` : ''
+  const words = `${BAD[r.key]()}${reopen}\n${t('fw.deviceSaid', { detail: r.said })}`
+  if (!r.at) return words
+  into[r.at] = words
+  return ''
 }
 
 const listError = ref('')
@@ -267,7 +270,7 @@ async function run(key: string, fn: () => Promise<unknown>) {
   try {
     await fn()
   } catch (e) {
-    listError.value = failure(e)
+    listError.value = refuse(e)
   } finally {
     working.value = ''
     if (key !== 'discard') await refreshStaged()
@@ -352,7 +355,13 @@ async function saveForward() {
     })
     fwdOpen.value = false
   } catch (e) {
-    if (!place(e, fwdErrors.value)) fwdError.value = failure(e)
+    fwdError.value = refuse(e, fwdErrors.value, [
+      'name',
+      'protocols',
+      'externalPort',
+      'toPort',
+      'toAddress',
+    ])
   } finally {
     fwdSaving.value = false
     await refreshStaged()
@@ -576,7 +585,16 @@ async function saveRule() {
     })
     ruleOpen.value = false
   } catch (e) {
-    if (!place(e, ruleErrors.value)) ruleError.value = failure(e)
+    ruleError.value = refuse(e, ruleErrors.value, [
+      'action',
+      'from',
+      'to',
+      'protocols',
+      'ports',
+      'name',
+      ...(advanced.value ? (['family'] as const) : []),
+      ...(v.id ? [] : (['before'] as const)),
+    ])
   } finally {
     ruleSaving.value = false
     await refreshStaged()
@@ -659,7 +677,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       >
         <template #icon><VbIcon name="clock" size="sm" /></template>
       </el-alert>
-      <el-alert v-if="listError" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="listError" />
+      <el-alert v-if="listError" class="vb-lines" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="listError" />
 
       <!-- 1. The anxious question first: what is open from outside. -->
       <el-card shadow="never">
@@ -955,7 +973,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           <el-switch v-model="fwdForm.enabled" :active-text="t('fw.fwdOn')" :aria-label="t('fw.fwdOn')" />
         </VbField>
       </el-form>
-      <el-alert v-if="fwdError" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="fwdError" />
+      <el-alert v-if="fwdError" class="vb-lines" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="fwdError" />
       <template #footer>
         <el-button @click="fwdOpen = false">{{ t('fw.cancel') }}</el-button>
         <el-button type="primary" :loading="fwdSaving" :disabled="busy" @click="saveForward">{{ t('fw.save') }}</el-button>
@@ -1033,7 +1051,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           <el-switch v-model="ruleForm.enabled" :active-text="t('fw.ruleOn')" :aria-label="t('fw.ruleOn')" />
         </VbField>
       </el-form>
-      <el-alert v-if="ruleError" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="ruleError" />
+      <el-alert v-if="ruleError" class="vb-lines" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="ruleError" />
       <template #footer>
         <el-button @click="ruleOpen = false">{{ t('fw.cancel') }}</el-button>
         <el-button type="primary" :loading="ruleSaving" :disabled="busy" @click="saveRule">{{ t('fw.save') }}</el-button>

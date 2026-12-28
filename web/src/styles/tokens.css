@@ -447,6 +447,11 @@ h1 {
 .el-alert.el-alert:has(.el-alert__close-btn) .el-alert__content {
   padding-right: 24px;
 }
+/* Our sentence and, on the next line, the device's own words. */
+.el-alert.vb-lines .el-alert__description {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 /* The short message at the top of the window speaks in the same voice. */
 .el-message.el-message--success {
   --el-message-border-color: var(--vb-ok-line);

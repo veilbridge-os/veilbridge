@@ -1061,6 +1061,8 @@ const en = {
     page: 'Showing {from}–{to} of {total}',
   },
   rt: {
+    reopen:
+      'Close the window and open the route again from the list: the list is already up to date.',
     readError:
       'The routes could not be read: the router answered with an error. The other sections work.',
     title: 'Static routes',
@@ -1148,10 +1150,12 @@ const en = {
       interface: 'Choose a connection, or give a gateway to pick it by',
       metric: 'A metric is a number from 0 to 65535',
       name: 'A name cannot contain quotes, backslashes or line breaks',
-      id: 'This route can only be switched on and off or removed here',
+      id: 'This route is gone, or somebody has changed it elsewhere.',
     },
   },
   fw: {
+    reopen:
+      'Close the window and open the entry again from the list: the list is already up to date.',
     readError:
       'The rules could not be read: the router answered with an error. The other sections work.',
     title: 'Firewall',
@@ -1294,7 +1298,7 @@ const en = {
       action: 'Choose what the rule does.',
       family: 'Choose an IP version.',
       before: 'A rule above always decides this traffic first, so this one would never act there.',
-      id: 'This rule cannot be changed here.',
+      id: 'This entry is gone, or somebody has changed it elsewhere.',
     },
   },
   routes: {
