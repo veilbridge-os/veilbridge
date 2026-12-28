@@ -50,6 +50,8 @@ func resolveServer(ctx context.Context, c vpn.NodeConfig, lookup lookupFunc) (vp
 	return c, amneziawg.Validate(c)
 }
 
+const setupRefusal = "module setup failed: disconnect the active tunnel first"
+
 func automaticStart(ctx context.Context, c vpn.NodeConfig, old string) (vpn.Engine, string, error) {
 	dialer := &net.Dialer{Control: markSocket(vpn.BypassMark)}
 	resolver := &net.Resolver{PreferGo: true, Dial: dialer.DialContext}
@@ -70,7 +72,7 @@ func automaticStart(ctx context.Context, c vpn.NodeConfig, old string) (vpn.Engi
 	}
 	// Do not commit a replacement after a partially configured candidate.
 	if old != "" && reason == "setup" {
-		return nil, "", errors.New("cannot start tunnel: module setup failed")
+		return nil, "", errors.New(setupRefusal)
 	}
 	e, _ = chooseEngine(newSysProbe())
 	if old != "" {

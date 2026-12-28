@@ -25,9 +25,16 @@ async function cancelAttempt(id: string, token: string) {
   }
 }
 
+function statsFailed(row: NodeWithStatus) {
+  return row.status?.lastError === 'cannot read tunnel statistics'
+}
+
 const notice = ref('')
 let timer: ReturnType<typeof setInterval>
 function reason(message: string) {
+  if (message.includes('cannot read tunnel statistics')) return t('nodes.statsError')
+  if (message.includes('module setup failed: disconnect the active tunnel first'))
+    return t('nodes.setupRefusal')
   if (message.includes('context canceled')) return t('nodes.cancelled')
   if (message.includes('already in progress')) return t('nodes.busy')
   if (message.includes('same client identity')) return t('nodes.conflict')
@@ -116,7 +123,9 @@ async function change(id: string, action: 'activate' | 'deactivate' | 'remove') 
     }
   } catch (e) {
     if (action === 'activate' && !(e instanceof ApiError && e.status === 401))
-      notice.value = reason((e as Error).message)
+      notice.value = (e as Error).message.includes('module setup failed:')
+        ? ''
+        : reason((e as Error).message)
     else complain(e)
   } finally {
     clearInterval(poll)
@@ -164,7 +173,8 @@ onMounted(() => {
     if (busy.value || loading.value || importOpen.value || confirming.value) return
     if (
       nodes.value.some(
-        (row) => row.status?.restoring || row.status?.active || row.status?.attemptId,
+        (row) =>
+          row.status?.restoring || row.status?.active || row.status?.attemptId || statsFailed(row),
       )
     ) {
       notice.value = ''
@@ -201,7 +211,7 @@ onUnmounted(() => {
     </div>
     <div class="actions">
       <el-button v-if="row.status?.attemptId" :loading="cancelling === row.status.attemptId" @click="cancelAttempt(row.node.id, row.status.attemptId)">{{ t('nodes.cancelAttempt') }}</el-button>
-      <el-button v-else-if="row.status?.active || row.status?.restoring" :disabled="!!busy || loading" @click="change(row.node.id, 'deactivate')">{{ t('nodes.deactivate') }}</el-button>
+      <el-button v-else-if="row.status?.active || row.status?.restoring || statsFailed(row)" :disabled="!!busy || loading" @click="change(row.node.id, 'deactivate')">{{ t('nodes.deactivate') }}</el-button>
       <el-button v-else type="primary" :disabled="!!busy || loading" @click="change(row.node.id, 'activate')">{{ busy === row.node.id ? t('nodes.checking') : t('nodes.activate') }}</el-button>
       <el-button type="danger" plain :disabled="!!busy || loading" @click="remove(row.node.id)">{{ t('nodes.remove') }}</el-button>
     </div>

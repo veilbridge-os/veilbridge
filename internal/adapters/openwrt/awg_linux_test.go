@@ -148,3 +148,15 @@ func TestKeepaliveUpdatesPreservePeer(t *testing.T) {
 		t.Fatal("missing networks accepted")
 	}
 }
+
+func TestInstalledModule(t *testing.T) {
+	const pkg = "kmod-amneziawg-6.12.122.3.1.20261113.2-r1 x86_64 {feeds/base/kmod-amneziawg} (GPL-2.0-only) [installed]"
+	if !installedModule(pkg, "6.12.122") || installedModule(pkg, "6.12.12") || installedModule(pkg, "") {
+		t.Fatal("kernel release")
+	}
+	for _, bad := range []string{"", strings.Fields(pkg)[0], strings.TrimSuffix(pkg, " [installed]"), strings.Replace(pkg, "-r1", "-r10", 1), pkg + "\n" + pkg, strings.Replace(pkg, "20261113", "20261112", 1)} {
+		if installedModule(bad, "6.12.122") {
+			t.Fatal("accepted invalid record")
+		}
+	}
+}

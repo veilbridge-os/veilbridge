@@ -151,6 +151,12 @@ func (e *kernelEngine) Down() error {
 	return nil
 }
 
+func (e *kernelEngine) DataConfirmed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.traffic != nil && e.traffic.data.Load()
+}
+
 func (e *kernelEngine) Stats() (vpn.Stats, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

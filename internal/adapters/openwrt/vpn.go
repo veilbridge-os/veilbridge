@@ -47,6 +47,7 @@ type vpnManager struct {
 	// upSeq counts tunnels brought up: the same node is another tunnel the next
 	// time.
 	upSeq int
+	panel *panelSample
 	key   atomic.Value // string, see upKey
 	// upNets are the networks routed into the running connection's table,
 	// shown on the rules screen (#47).
@@ -254,6 +255,24 @@ type liveRouter interface {
 	Replace(dev string, allowed []string) error
 }
 
+// Keep the final probe independent of panel samples and cancellable
+// while an external statistics command is running.
+func checkCandidate(ctx context.Context, next vpn.Engine) error {
+	var st vpn.Stats
+	var err error
+	if e, ok := next.(interface {
+		statsContext(context.Context) (vpn.Stats, error)
+	}); ok {
+		st, err = e.statsContext(ctx)
+	} else {
+		st, err = next.Stats()
+	}
+	if err != nil || st.HandshakeAgeSec < 0 {
+		return amneziawg.ErrProbe
+	}
+	return nil
+}
+
 func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.StoredNode, restore bool) error {
 	cfg := amneziawg.ToNodeConfig(sn.Endpoint, sn.Secret)
 	cfg.Restore = restore
@@ -291,6 +310,9 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 	} else {
 		err = startEngine(ctx, next, cfg)
 	}
+	if err == nil && next != nil && ctx.Err() == nil && (!restore || m.auto && reason == "") {
+		err = checkCandidate(ctx, next)
+	}
 	m.mu.Lock()
 	if next == nil {
 		if ctx.Err() != nil {
@@ -315,10 +337,6 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 			_ = next.Down()
 		}
 	}()
-	stats, err := next.Stats()
-	if (!restore || m.auto && reason == "") && (err != nil || stats.HandshakeAgeSec < 0) {
-		return amneziawg.ErrProbe
-	}
 	rollback, err := m.routeCandidate(next, cfg.AllowedIPs)
 	if err != nil {
 		return err
@@ -407,9 +425,55 @@ func routeFailure(rollback func() error, reason string) error {
 	return errors.New("cannot restore tunnel routes")
 }
 
+type panelSample struct {
+	ready   chan struct{}
+	started time.Time
+	stats   vpn.Stats
+	err     error
+}
+
+// Called with mu held, before loading the document. setUp detaches the
+// sample (including any in-flight read) even when the name is reused.
+func (m *vpnManager) panelLocked() {
+	for m.up != "" {
+		p := m.panel
+		if p != nil && p.ready != nil {
+			ready := p.ready
+			m.mu.Unlock()
+			<-ready
+			m.mu.Lock()
+			continue
+		}
+		if p == nil || time.Since(p.started) >= time.Second {
+			p = &panelSample{ready: make(chan struct{}), started: time.Now()}
+			m.panel = p
+			e := m.engine
+			m.mu.Unlock()
+			stats, err := e.Stats()
+			m.mu.Lock()
+			p.stats, p.err = stats, err
+			close(p.ready)
+			p.ready = nil
+			if m.panel != p {
+				continue
+			}
+		}
+		if e, ok := m.engine.(interface{ Present() bool }); ok && !e.Present() {
+			p.err = errors.New("tunnel interface lost")
+		}
+		if p.err == nil && p.stats.HandshakeAgeSec >= 0 && !p.stats.DataConfirmed {
+			if e, ok := m.engine.(interface{ DataConfirmed() bool }); ok {
+				p.stats.DataConfirmed = e.DataConfirmed()
+			}
+		}
+		return
+	}
+}
+
 func (m *vpnManager) Status(id string) (core.NodeStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.panelLocked()
 	doc, err := m.store.Load()
 	if err != nil {
 		return core.NodeStatus{}, err
@@ -424,6 +488,7 @@ func (m *vpnManager) Status(id string) (core.NodeStatus, error) {
 func (m *vpnManager) NodesWithStatus() ([]core.NodeWithStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.panelLocked()
 	d, err := m.store.Load()
 	if err != nil {
 		return nil, err
@@ -442,13 +507,17 @@ func (m *vpnManager) statusLocked(doc *config.Document, id string) core.NodeStat
 		Restoring: doc.Settings.ActiveNodeID == id && m.up != id,
 		LastError: m.failures[id],
 	}
+	if st.LastError == setupRefusal && (m.up == "" || m.panel.err != nil || m.panel.stats.HandshakeAgeSec < 0) {
+		st.LastError = ""
+	}
 	if a := m.pending; a != nil && !a.restore && a.id == id {
 		st.AttemptID = a.token
 		st.LastError = ""
 	}
 	if m.up == id {
-		s, err := m.engine.Stats()
-		if err != nil {
+		s := m.panel.stats
+		if m.panel.err != nil {
+			st.Active = false
 			st.LastError = "cannot read tunnel statistics"
 			return st
 		}
@@ -473,6 +542,12 @@ func (m *vpnManager) statusLocked(doc *config.Document, id string) core.NodeStat
 
 // setUp records which node is up; m.mu is held.
 func (m *vpnManager) setUp(id string) {
+	m.panel = nil
+	for node, msg := range m.failures {
+		if msg == setupRefusal {
+			delete(m.failures, node)
+		}
+	}
 	m.up = id
 	key := ""
 	if id != "" {
@@ -560,6 +635,7 @@ func (m *vpnManager) routingRefusal() error {
 func (m *vpnManager) rulesConnection() core.RulesConnection {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.panelLocked()
 	c := core.RulesConnection{State: core.ConnectionNone, HandshakeAgeSec: -1}
 	doc, err := m.store.Load()
 	if err != nil {
@@ -584,13 +660,12 @@ func (m *vpnManager) rulesConnection() core.RulesConnection {
 	}
 	// Running. Whether it carries traffic is the kernel's answer per rule
 	// and the handshake's age here, not a verdict of the panel's.
-	c.State, c.Networks = core.ConnectionUp, m.upNets
-	s, err := m.engine.Stats()
-	if err != nil {
-		c.Detail = err.Error()
+	if m.panel.err != nil {
+		c.Detail = m.panel.err.Error()
 		return c
 	}
-	c.HandshakeAgeSec = int64(s.HandshakeAgeSec)
+	c.State, c.Networks = core.ConnectionUp, m.upNets
+	c.HandshakeAgeSec = int64(m.panel.stats.HandshakeAgeSec)
 	return c
 }
 

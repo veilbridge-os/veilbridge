@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/veilbridge-os/veilbridge/internal/vpn"
@@ -29,7 +30,11 @@ var errModule = errors.New("module operation failed")
 // The inherited pipe holds one bounded record. Neither the command line
 // nor returned errors contain configuration or tool output.
 func invoke(parent context.Context, data []byte, program string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	return invokeWithin(parent, 2*time.Second, data, program, args...)
+}
+
+func invokeWithin(parent context.Context, timeout time.Duration, data []byte, program string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Stderr = io.Discard
@@ -178,6 +183,8 @@ func (o *ownership) create(ctx context.Context) error {
 
 type moduleEngine struct {
 	ownership
+	monitorMu     sync.Mutex
+	stopped       bool
 	monitor       int
 	data, warning bool
 }
@@ -186,16 +193,21 @@ func (e *moduleEngine) Present() bool             { return e.marked(e.name) }
 func (e *moduleEngine) TunName() string           { return e.name }
 func (*moduleEngine) Dialer() (vpn.Dialer, error) { return nil, nil }
 func (e *moduleEngine) Down() error {
+	e.monitorMu.Lock()
+	if e.stopped {
+		e.monitorMu.Unlock()
+		return nil
+	}
+	e.stopped = true
 	if e.monitor >= 0 {
 		unix.Close(e.monitor)
 		e.monitor = -1
 	}
+	e.monitorMu.Unlock()
 	if e.temp == "" {
 		return nil
 	}
-	err := e.remove()
-	e.temp = ""
-	return err
+	return e.remove()
 }
 func (e *moduleEngine) Up(c vpn.NodeConfig) error { return e.UpContext(context.Background(), c) }
 
@@ -225,8 +237,10 @@ func (e *moduleEngine) handshake(ctx context.Context) (int64, error) {
 
 // Transfer counters include handshakes and empty keepalives. Observe only
 // inbound decrypted network packets on this interface, without retaining data.
-func (e *moduleEngine) received() bool {
-	for i := 0; i < 64 && !e.data; i++ {
+func (e *moduleEngine) DataConfirmed() bool {
+	e.monitorMu.Lock()
+	defer e.monitorMu.Unlock()
+	for i := 0; i < 64 && !e.data && e.monitor >= 0; i++ {
 		var first [1]byte
 		n, addr, err := unix.Recvfrom(e.monitor, first[:], unix.MSG_DONTWAIT)
 		if err != nil {
@@ -242,7 +256,10 @@ func (e *moduleEngine) received() bool {
 }
 
 func (e *moduleEngine) Stats() (vpn.Stats, error) {
-	ctx := context.Background()
+	return e.statsContext(context.Background())
+}
+
+func (e *moduleEngine) statsContext(ctx context.Context) (vpn.Stats, error) {
 	st := vpn.Stats{HandshakeAgeSec: -1, DNSWarning: e.warning}
 	stamp, err := e.handshake(ctx)
 	if err != nil {
@@ -250,15 +267,13 @@ func (e *moduleEngine) Stats() (vpn.Stats, error) {
 	}
 	if stamp > 0 {
 		st.HandshakeAgeSec = max(0, int(time.Now().Unix()-stamp))
-		st.DataConfirmed = e.received()
+		st.DataConfirmed = e.DataConfirmed()
 	}
-	f, err := e.show(ctx, "transfer", 3)
-	if err != nil {
-		return st, err
-	}
-	rx, a := strconv.ParseInt(f[1], 10, 64)
-	tx, b := strconv.ParseInt(f[2], 10, 64)
-	if a != nil || b != nil {
+	// Each managed device has one peer. Read its interface totals without
+	// asking awg to enumerate peers again. Recheck ownership after both reads.
+	rx, a := strconv.ParseInt(attribute(e.name, "statistics/rx_bytes"), 10, 64)
+	tx, b := strconv.ParseInt(attribute(e.name, "statistics/tx_bytes"), 10, 64)
+	if a != nil || b != nil || rx < 0 || tx < 0 || !e.Present() {
 		return st, errModule
 	}
 	st.RxBytes, st.TxBytes = rx, tx
@@ -350,15 +365,28 @@ func (e *moduleEngine) UpContext(ctx context.Context, c vpn.NodeConfig) error {
 	return ctx.Err()
 }
 
-func moduleCapability(ctx context.Context) string {
+func installedModule(pkg, release string) bool {
+	fields := strings.Fields(pkg)
+	if release == "" || strings.ContainsAny(pkg, "\r\n") || len(fields) < 5 {
+		return false
+	}
+	return fields[0] == "kmod-amneziawg-"+release+".3.1.20261113.2-r1" &&
+		fields[len(fields)-1] == "[installed]"
+}
+
+func moduleCapability(ctx context.Context, restore bool) string {
 	if readTrim("/sys/module/amneziawg/initstate") != "live" {
 		return "module"
 	}
 	// OpenWrt does not publish MODULE_VERSION in sysfs. Require the exact
 	// installed module release for the running kernel as well as a live driver.
 	release := readTrim("/proc/sys/kernel/osrelease")
-	pkg, err := invoke(ctx, nil, "apk", "--no-network", "list", "--installed", "kmod-amneziawg")
-	if err != nil || !strings.HasPrefix(pkg, "kmod-amneziawg-"+release+".3.1.20261113.2-r1 ") {
+	timeout := 2 * time.Second
+	if restore {
+		timeout = 6 * time.Second
+	}
+	pkg, err := invokeWithin(ctx, timeout, nil, "apk", "--no-network", "list", "--installed", "kmod-amneziawg")
+	if err != nil || !installedModule(pkg, release) {
 		return "module"
 	}
 	version, err := invoke(ctx, nil, "awg", "--version")
@@ -377,7 +405,7 @@ func tryModule(ctx context.Context, c vpn.NodeConfig, name string) (vpn.Engine, 
 	if why != "" {
 		return nil, "profile", nil
 	}
-	if reason := moduleCapability(ctx); reason != "" {
+	if reason := moduleCapability(ctx, c.Restore); reason != "" {
 		return nil, reason, nil
 	}
 	e := &moduleEngine{ownership: ownership{name: name}, monitor: -1}

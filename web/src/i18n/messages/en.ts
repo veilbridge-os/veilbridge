@@ -340,6 +340,9 @@ const en = {
     off: 'Off',
     restoring: 'Waiting to reconnect',
     checking: 'Checking connection',
+    statsError: 'Could not check the tunnel status',
+    setupRefusal:
+      'The previous tunnel is still running. Disconnect it first to activate this profile.',
     startError: 'Check the profile and network connection',
     routeError: 'Could not configure tunnel routes',
     saveError: 'Could not save your selection',

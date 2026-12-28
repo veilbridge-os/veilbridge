@@ -107,6 +107,12 @@ func (e *netstackEngine) Down() error {
 	return nil
 }
 
+func (e *netstackEngine) DataConfirmed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.traffic != nil && e.traffic.data.Load()
+}
+
 func (e *netstackEngine) Stats() (vpn.Stats, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
