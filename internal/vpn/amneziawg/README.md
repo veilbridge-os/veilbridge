@@ -43,3 +43,23 @@ Run `python3 scripts/awg-upgrade.py` from the repository root to verify
 traffic on the historical build and recovery by the working checkout
 using only synthetic loopback peers. The original Git commit and both
 versions of the Go dependencies must be available locally for offline use.
+
+## Automatic Go memory limit
+
+On OpenWrt routers with 192–256 MiB of MemTotal (inclusive),
+the first AmneziaWG Go engine start sets a soft Go runtime limit
+of 64 MiB (67,108,864 bytes) for the process. This does not cap RSS.
+The first start checks /etc/openwrt_release and /proc/meminfo once.
+MemAvailable and the number of saved profiles do not affect the decision.
+The policy applies across CPU architectures. It skips unreadable or missing
+data and other memory sizes, including multi-GiB mini PCs. No value has been
+validated for 128 MiB routers.
+
+The Go kernel TUN and netstack paths share the count. A candidate counts
+before TUN allocation and throughout its handshake. The native kernel
+module never counts or triggers the policy on its own. The limit stays
+in effect after a failed start, cancellation or shutdown, even with no
+Go engines left. Two or more concurrent Go engines temporarily release
+the automatic limit. Returning to one restores it. Explicit GOMEMLIMIT
+(including off or an empty value) and existing finite runtime limits
+take precedence.

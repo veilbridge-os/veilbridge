@@ -60,6 +60,12 @@ func (e *kernelEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error 
 	if _, err := net.InterfaceByName(e.name); err == nil {
 		return fmt.Errorf("tunnel interface already in use")
 	}
+	engineMemory().change(1)
+	defer func() {
+		if e.dev == nil {
+			engineMemory().change(-1)
+		}
+	}()
 	tunDev, err := tun.CreateTUN(e.name, tunnelMTU(cfg))
 	if err != nil {
 		return fmt.Errorf("amneziawg: create kernel tun %q (need root + /dev/net/tun): %w", e.name, err)
@@ -138,6 +144,7 @@ func (e *kernelEngine) Down() error {
 	}
 	// Closing the device removes the kernel TUN, which drops its addr and routes.
 	e.dev.Close()
+	engineMemory().change(-1)
 	e.dev = nil
 	e.traffic = nil
 

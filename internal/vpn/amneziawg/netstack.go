@@ -54,6 +54,12 @@ func (e *netstackEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) erro
 	if err != nil {
 		return fmt.Errorf("amneziawg: invalid tunnel address")
 	}
+	engineMemory().change(1)
+	defer func() {
+		if e.dev == nil {
+			engineMemory().change(-1)
+		}
+	}()
 	dns := parseAddrs(cfg.DNS)
 
 	tunDev, tnet, err := netstack.CreateNetTUN([]netip.Addr{localAddr}, dns, tunnelMTU(cfg))
@@ -94,6 +100,7 @@ func (e *netstackEngine) Down() error {
 		return nil
 	}
 	e.dev.Close()
+	engineMemory().change(-1)
 	e.dev = nil
 	e.traffic = nil
 	e.tnet = nil
