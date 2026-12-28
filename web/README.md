@@ -44,8 +44,9 @@ as a diff with the confirmation timer.
 - **Dashboard** — live tiles over one event stream (`GET /events`): egress,
   tunnel, model and firmware, load, memory, writable space, with a short
   history kept in RAM.
-- **Internet** (`Wan.vue`) — uplink type and addresses, staged through the
-  apply bar.
+- **Internet** (`Wan.vue`) — what is known about the connection in one
+  sentence, then uplink type and addresses; only the fields that were changed
+  are staged through the apply bar.
 - **Local network** (`Lan.vue`) — router address, address handout (pool, lease
   time), how many devices are online (counted like on the devices screen, not
   by leases) and how many addresses are reserved, with a way to the devices
@@ -80,22 +81,27 @@ as a diff with the confirmation timer.
   network), own rules in the order the device runs them (switch, change,
   remove, move by dragging or with arrows), firmware rules read-only, zones as a
   reference.
-- **Nodes** — import `.conf`, activate (switches egress), remove; handshake age.
+- **Nodes** (`Nodes.vue`) — import `.conf`, connect with a cancel button while
+  it waits for the server, disconnect without deleting, go back to the previous
+  profile, remove. A server response and confirmed data transfer are shown as
+  different things; options that are not used are named.
 - **Routing** (`Routes.vue`, #47) — a network through the VPN connection, or
   kept direct. Each rule's state comes first and is the router's own answer
   (`GET /routes/status`): the screen words it, the reason and what to do, and
   says once, above the list, what concerns every rule. A new rule starts with
   what the person wants; a field above the list checks where traffic to an
   address or a name goes (`POST /routes/probe`); an empty screen is a path of
-  three steps. Rules apply at once, without the apply bar. Domain rules are
+  three steps. Rules do not use the apply bar: edits are saved first and act
+  after Apply on this screen, also across a reboot. With flow offloading on,
+  new tunnel destinations are refused with the reason. Domain rules are
   listed and can only be deleted until the domain filter exists.
 
 Settings search (`Ctrl + K`) matches a section by its name and by the words
 people use for it (`shell.also.*` in the message bundles: "port forwarding",
 "NAT", "DHCP", …), and says which word matched.
 
-Nodes and Routing are the v0.1 screens moved into the new shell without a
-redesign; they are replaced in the policies milestone.
+Nodes will be redesigned together with several connections at once and
+policies.
 
 Types in `src/api/schema.ts` are generated from `api/openapi.yaml` — the frontend
 never drifts from the backend contract.

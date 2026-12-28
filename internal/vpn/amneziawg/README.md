@@ -24,7 +24,7 @@ Files:
   `IpcGet`. `Dialer()` returns the netstack `*Net` (egress through the tunnel).
 - `helpers.go` — endpoint resolution + time seam.
 
-Manual activation waits up to 13 seconds for a fresh handshake. A one-off
+Manual activation waits up to 30 seconds for a fresh handshake. A one-off
 keepalive starts the exchange without requiring DNS or periodic keepalives.
 A matching in-tunnel DNS reply or an ordinary incoming IP packet confirms
 data transfer. Handshake bytes and keepalives do not count as data.

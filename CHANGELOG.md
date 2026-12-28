@@ -13,6 +13,8 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   keeps saved edits pending across restarts. Flow offloading can still
   send traffic outside the tunnel. The Rules page warns about this and
   blocks applying new tunnel destinations while offloading is enabled.
+  If the saved protection is damaged, the router closes internet access for
+  the protected devices, and the dashboard says so and what to do.
   See [routing recovery](docs/emergency-access.md#routing-protection-during-startup).
 
 ### Added
@@ -231,6 +233,9 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   settings restarted the panel, which undid that change before it could be
   confirmed and dropped the tunnel for a moment. `veilbridged -set-password`
   now says how to close the sessions that are still open.
+- **Choosing another profile while the previous one is being restored** could
+  be refused with "a connection is already in progress". Your choice now goes
+  first; if it fails, the router tries the previous profile again.
 - **A way out when an interrupted change cannot be undone.** If the restore
   point is lost or damaged, `veilbridged -keep-current -force` on the router
   keeps the settings as they are now and lets you edit again. Check them first:

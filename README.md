@@ -18,13 +18,10 @@ and proof of where your traffic actually leaves.
 
 🧪 **Stable: [`v0.2.1`](https://github.com/veilbridge-os/veilbridge/releases/latest).**
 Recorded feature acceptances use an x86 OpenWrt VM and a Cudy WR3000S router;
-Wi-Fi scenarios use the physical router. The current development bench is a
-Xiaomi AX3000T on OpenWrt 25.12.5 with a local `main` build: installation,
-read-only API/UI checks, autostart after a reboot and the automatic revert of an
-unconfirmed change have passed there; Wi-Fi with a phone, Wake-on-LAN and recovery
-from a change that cuts off management have not been accepted on that model. This
-is not a published release. Released features,
-unreleased work and remaining acceptance gaps are distinguished below. What changed in each version:
+Wi-Fi scenarios use a physical router: the Cudy, or a Xiaomi AX3000T for the
+guest network. `main` is currently tried on the Cudy and the VM. That is not a
+published release. Released features, unreleased work and remaining acceptance
+gaps are distinguished below. What changed in each version:
 [`CHANGELOG.md`](./CHANGELOG.md).
 
 **Since `v0.1`:** the tunnel comes up through the kernel
@@ -64,10 +61,11 @@ And if a confirmed change still cuts you off, `veilbridged -restore-network`
 puts the network settings back from ssh, a console or failsafe mode:
 [getting back into a router](docs/emergency-access.md).
 
-No published release has the devices or Wi-Fi screens yet. On `main`, for
-`v0.3`, the devices list, internet block and schedule, traffic counters and
-main-network and guest Wi-Fi settings are implemented (below).
-Keep LuCI around for those features when running a release. See [Install](#install)
+No published release has the devices or Wi-Fi screens yet, or sends traffic
+into the tunnel by your rules. On `main`, for `v0.3`, the devices list, internet
+block and schedule, traffic counters, main-network and guest Wi-Fi settings and
+working subnet rules are implemented (below).
+Keep LuCI around for devices and Wi-Fi when running a release. See [Install](#install)
 for the release binaries and the [roadmap](#roadmap) for what is next.
 
 ## Features (v0.1)
@@ -119,6 +117,19 @@ for the release binaries and the [roadmap](#roadmap) for what is next.
 
 ### On `main`, for `v0.3`
 
+- **Subnet rules that really use the tunnel** — an address, a network or the
+  whole IPv4 internet through the connection, with exceptions that go direct.
+  If the connection is down, that traffic is refused, not sent out by the
+  provider. The rules hold from the start of boot, before the router forwards
+  anything; edits wait until you press Apply. Known limits: IPv6 needs its own
+  rule ([#64](https://github.com/veilbridge-os/veilbridge/issues/64)), and new
+  tunnel rules are refused while flow offloading is on, because offloaded
+  traffic can bypass them
+- **Newer AmneziaWG profiles** — through 3.1. Connecting can be cancelled, a
+  failed switch keeps the tunnel that works, and you can return to the previous
+  profile. One connection is active at a time
+- **Changes survive a crash** — if the panel stops or the router reboots before
+  you confirm a change, the previous settings come back
 - **Devices screen** — who is on the network now, who is new, how each is
   connected; names you give are kept by the panel, never published in DNS
 - **Turn off internet for a device** — IPv4 and IPv6, through the same
@@ -153,8 +164,8 @@ features in this section has shipped in a release yet.
 | Version | Highlights | Status |
 | --- | --- | --- |
 | `v0.1` | AmneziaWG engine, own routing, dashboard, OpenWrt adapter | ✅ released |
-| `v0.2` | Platform layer (uci/ubus) with safe apply + rollback, capabilities, live updates, rebuilt panel, router network | ✅ released (`v0.2.0`): uplink, local network/DHCP, firewall, static routes, emergency access |
-| `v0.3` | Devices & Wi-Fi; exit-node policies, health-check failover; VPN connections for two purposes — an internet exit, or access to a network such as your workplace's (WireGuard, OpenVPN), several at once; rules that really send traffic into the tunnel; first firmware image with a first-run wizard; signed package feed | 🟡 in progress: devices and Wi-Fi; subnet rules routed into the tunnel, with their screen (on `main`) |
+| `v0.2` | Platform layer (uci/ubus) with safe apply + rollback, capabilities, live updates, rebuilt panel, router network | ✅ released (`v0.2.0`, latest `v0.2.1`): uplink, local network/DHCP, firewall, static routes, emergency access |
+| `v0.3` | Devices & Wi-Fi; exit-node policies, health-check failover; VPN connections for two purposes — an internet exit, or access to a network such as your workplace's (WireGuard, OpenVPN), several at once; rules that really send traffic into the tunnel; first firmware image with a first-run wizard; signed package feed | 🟡 in progress: devices and Wi-Fi; subnet rules routed into the tunnel, with their screen and protection during boot; newer AmneziaWG profiles (all on `main`) |
 | `v0.4` | FakeIP and domain routing; DNS with per-device profiles and filters | planned |
 | `v0.5+` | App platform and market (VLESS/Xray, auto-bypass as apps), VPN servers, QoS, remote access | planned |
 

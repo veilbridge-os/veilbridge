@@ -34,13 +34,26 @@ Files:
   policies by incoming interface or source count (in a family the local
   network has no address in, as the router's own packet); and a TCP
   connection to it with that mark, from the router itself. The set applied is
-  kept in `/tmp`, which a reboot clears together with the marking table, so a
-  restarted panel still knows what marks the traffic. The rules' states are
+  kept next to the configuration (see `boot.go`), so a restarted panel and a
+  rebooted router still know what marks the traffic. The rules' states are
   this answer for a few addresses of each rule's network. Not asked: marks of
   other packages (mwan3, pbr) and the firewall
+- `boot.go` - the applied rules across a reboot: `/etc/veilbridge/routing.json`
+  with a checksum and a separate marker naming the protected interfaces. The
+  package's `/etc/rc.d/S10veilbridge-boot` loads them before forwarding is
+  enabled. With the file lost or damaged, outbound forwarding from the marked
+  interfaces is closed. Its name keeps it out of reach of `disable`, which
+  removes `S??veilbridge`
+- `offload.go` - whether flow offloading is on, by the committed settings and
+  the live flowtable: new tunnel destinations are refused while it is, because
+  an offloaded flow does not pass the forward hook
+- `egress.go` - the provider's public address and the tunnel's, measured in the
+  background so the live stream never waits for an outside service
 - `network.go` — reading L3 interfaces and identifying the uplink
 - `network_write.go` — staging uplink edits, the words the panel uses for a
   configuration key, and reading a draft back off the device
+- `wan_settings.go` - what is set for a connection, the draft included, as
+  opposed to what the connection got
 - `lan.go` / `lan_write.go` — the local network: its address, the address
   handout and the clients holding an address (M3.2)
 - `firewall.go` / `firewall_write.go` / `firewall_rules.go` — the firewall
@@ -116,6 +129,9 @@ Files:
   allow-list of programs this package may execute
 - `journal.go` — the on-disk apply journal, so a revert survives the daemon
   dying inside the confirmation window
+- `keep.go` - `-keep-current`: the way out when that revert cannot be done
+- `durable.go` - writing state so that a power cut leaves the old file or the
+  new one, never a part of it
 - `capabilities.go` — what this device can do, probed from the kernel and
   hardware rather than from the distribution
 - `ubus/` — the typed ubus client (the one seam to `/bin/ubus`), with fixtures

@@ -8,7 +8,11 @@ hand-made file on someone's test stand.
   `.ipk` for `opkg` (OpenWrt ≤ 24.10) and `.apk` for `apk-tools 3`
   (OpenWrt ≥ 25.12). `VERSION` and `VB_ARCH` come from the release workflow.
 - [`openwrt/etc/init.d/veilbridge`](./openwrt/etc/init.d/veilbridge) — procd
-  service, `START=95`, respawn with back-off, restarts when the config changes.
+  service, `START=95`, respawn with back-off. The panel's own writes to its
+  config do not restart it; an explicit reload picks up an external edit.
+- [`openwrt/etc/rc.d/S10veilbridge-boot`](./openwrt/etc/rc.d/S10veilbridge-boot) —
+  loads the applied routing rules before forwarding is enabled, whether or not
+  the panel starts on boot.
 - [`scripts/`](./scripts) — `preinst.sh.in` / `postinst` / `prerm` / `postrm`.
 - `/usr/share/doc/veilbridge/` in the package — `LICENSE` and
   `THIRD_PARTY_NOTICES`, the license texts of everything compiled into the

@@ -7,10 +7,14 @@ static rules; FakeIP arrives with M6 and health-check failover with M5.
   `nft -f` script (subnet rules → named sets per family/target; domain rules are
   comments in v0.1, pending FakeIP). Deterministic output (sorted) for diffable,
   testable scripts. Validates CIDRs before any apply.
-- `apply.go` — `Generator.Apply` feeds the script to `nft -f -` (needs root).
+- `apply.go` — `Generator.Apply` feeds the script to `nft -f -` (needs root)
+  and reads the table back to check that this very set is in place.
 
-The script only marks: `TunnelMark` is one bit, set with OR so other
-packages' marks survive. Where marked traffic goes is the OS adapter's job:
+The script marks and guards. `TunnelMark` is one bit, set with OR so other
+packages' marks survive. A second hook, on forwarding, drops traffic that a
+rule sends into the tunnel but that is about to leave by another interface;
+when the applied set is lost it closes forwarding from the protected
+interfaces. Where marked traffic goes is the OS adapter's job:
 on OpenWrt, the connection's own routing table and rules
 (`internal/adapters/openwrt/tunnel_route.go`, #47).
 
