@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/veilbridge-os/veilbridge/internal/config"
@@ -655,43 +656,80 @@ firewall.@zone[1].network='guest'
 	}
 }
 
-// A node the person activates while a restore is still retrying wins: the
-// retry stops instead of tearing it down to bring back the old one.
-func TestRestoreDoesNotOverrideANewerChoice(t *testing.T) {
-	eng := &flakyKernelEngine{fails: 1 << 30}
-	m, store := newTestVPN(t, eng)
-	m.retry = 10 * time.Millisecond
-	m.router = &fakeRouter{}
-	old := activateSample(t, m)
-	doc, _ := store.Load()
-	doc.Settings.ActiveNodeID = old
-	if err := store.Save(doc); err != nil {
+func restoreChoices(t *testing.T, engine vpn.Engine) (*vpnManager, string, string) {
+	t.Helper()
+	m, store := newTestVPN(t, engine)
+	m.router = &switchRouter{}
+	old, other := activateSample(t, m), importOther(t, m)
+	if err := store.Update(func(d *config.Document) error {
+		d.Settings.ActiveNodeID = old
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Restore(); err != nil {
-		t.Fatal(err)
-	}
-	// The person picks another node; the engine works again.
-	other := strings.Replace(sampleConf,
-		"c2VydmVycHVibGlja2V5ZXhhbXBsZWJhc2U2NHN0cmluZ2hlcmU=",
-		"b3RoZXJzZXJ2ZXJwdWJsaWNrZXlleGFtcGxlYmFzZTY0c3RyaW5n", 1)
-	nodes, err := m.ImportConfig([]byte(other))
+	return m, old, other
+}
+
+func checkChoice(t *testing.T, m *vpnManager, want string) {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	doc, err := m.store.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng.mu.Lock()
-	eng.fails = 0
-	eng.mu.Unlock()
-	if err := m.Activate(nodes[0].ID); err != nil {
-		t.Fatal(err)
+	if m.up != want || doc.Settings.ActiveNodeID != want || m.pending != nil || m.retryID != "" {
+		t.Fatal("selection not settled in memory and on disk")
 	}
-	time.Sleep(60 * time.Millisecond)
+}
+
+func TestRestoreDoesNotOverrideANewerChoice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		eng := &flakyKernelEngine{fails: 1}
+		m, old, other := restoreChoices(t, eng)
+		if err := m.Restore(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait() // First start failed, retry timer armed.
+		if eng.fails != 0 || m.retryID != old || m.failures[old] == "" {
+			t.Fatal("restore did not reach retry")
+		}
+		if err := m.Activate(other); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		checkChoice(t, m, other)
+
+		// Even a retry that already passed the timer must stop under the lock.
+		if done, err := m.bringBackOnce(old); !done || err != nil {
+			t.Fatalf("late retry: done=%v err=%v", done, err)
+		}
+		checkChoice(t, m, other)
+	})
+}
+
+func TestRestoreRetryDuringManualHandoff(t *testing.T) {
+	eng := &switchEngine{name: "awg0", next: &switchEngine{name: "vbawg1"}}
+	m, old, other := restoreChoices(t, eng)
+	cancelled, done := make(chan struct{}), make(chan struct{})
+	m.pending = &attempt{id: old, restore: true, cancel: func() { close(cancelled) }, done: done}
+	result := make(chan error)
+	go func() { result <- m.Activate(other) }()
+	<-cancelled
+	// Model cleanup releasing the lock before the waiting caller is scheduled.
+	// Delay delivery of done so the retry always takes the lock first.
 	m.mu.Lock()
-	up := m.up
+	m.pending = nil
 	m.mu.Unlock()
-	if up != nodes[0].ID {
-		t.Errorf("restore replaced the newer choice: up=%q want %q", up, nodes[0].ID)
+	stopped, err := m.bringBackOnce(old)
+	close(done)
+	if manual := <-result; manual != nil {
+		t.Fatal(manual)
 	}
+	if stopped || err != nil || eng.starts != 1 || eng.next.starts != 0 {
+		t.Fatal("retry started during handoff to manual activation")
+	}
+	checkChoice(t, m, other)
 }
 
 // Marking without the tunnel's rules sends marked traffic out by the uplink;

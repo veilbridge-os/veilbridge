@@ -50,9 +50,10 @@ type vpnManager struct {
 	// shown on the rules screen (#47).
 	upNets []string
 	// retry is how long bringBack waits between attempts; tests shorten it.
-	retry       time.Duration
-	retryID     string
-	cancelRetry chan struct{}
+	retry         time.Duration
+	retryID       string
+	cancelRetry   chan struct{}
+	manualWaiters int
 }
 
 // connectionRouter is what vpnManager needs from tunnelRouter; tests fake it.
@@ -189,10 +190,13 @@ func (m *vpnManager) ActivateContext(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if a := m.pending; a != nil && a.restore {
+		// A retry can wake before we reacquire mu after cancellation.
+		m.manualWaiters++
 		a.cancel()
 		m.mu.Unlock()
 		<-a.done
 		m.mu.Lock()
+		m.manualWaiters--
 	}
 	return m.activateLocked(ctx, id, false)
 }
@@ -660,6 +664,9 @@ func (m *vpnManager) bringBackOnce(id string) (done bool, err error) {
 	}
 	if m.up != "" || doc.Settings.ActiveNodeID != id {
 		return true, nil
+	}
+	if m.manualWaiters > 0 {
+		return false, nil
 	}
 	if err := m.activateLocked(context.Background(), id, true); err != nil {
 		return false, err
