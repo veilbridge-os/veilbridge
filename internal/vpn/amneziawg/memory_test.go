@@ -12,25 +12,27 @@ import (
 	"github.com/veilbridge-os/veilbridge/internal/vpn"
 )
 
-func TestSmallRouter(t *testing.T) {
+func TestRouterLimit(t *testing.T) {
 	for _, tc := range []struct {
 		data string
-		want bool
+		want int64
 	}{
-		{"131072 kB", false}, {"196607 kB", false}, {"196608 kB", true},
-		{"240640 kB", true}, {"262144 kB", true}, {"262145 kB", false},
-		{"524288 kB", false}, {"4194304 kB", false},
-		{"", false}, {"bad kB", false}, {"240640 MB", false},
+		{"131072 kB", 0},
+		{"196607 kB", 0}, {"196608 kB", 64 << 20}, {"196609 kB", 64 << 20},
+		{"229375 kB", 64 << 20}, {"229376 kB", 96 << 20}, {"229377 kB", 96 << 20},
+		{"262143 kB", 96 << 20}, {"262144 kB", 96 << 20}, {"262145 kB", 0},
+		{"236588 kB", 96 << 20}, {"524288 kB", 0}, {"4194304 kB", 0},
+		{"", 0}, {"bad kB", 0}, {"240640 MB", 0},
 	} {
 		read := func(string) ([]byte, error) {
 			return []byte("MemAvailable: 240640 kB\nMemTotal: " + tc.data + "\n"), nil
 		}
-		if smallRouter(read) != tc.want {
-			t.Errorf("MemTotal %q", tc.data)
+		if got := routerLimit(read); got != tc.want {
+			t.Errorf("MemTotal %q: got %d, want %d", tc.data, got, tc.want)
 		}
 	}
 	for _, fail := range []string{"", "/proc/meminfo", "/etc/openwrt_release"} {
-		if smallRouter(func(path string) ([]byte, error) {
+		if routerLimit(func(path string) ([]byte, error) {
 			if path == fail {
 				return nil, os.ErrPermission
 			}
@@ -38,14 +40,14 @@ func TestSmallRouter(t *testing.T) {
 				return []byte("MemAvailable: 240640 kB"), nil
 			}
 			return []byte("MemTotal: 240640 kB"), nil
-		}) {
+		}) != 0 {
 			t.Errorf("missing data or read failure %q", fail)
 		}
 	}
 }
 
 // These tests change the actual runtime limit. Keep them serial.
-func testBudget(t *testing.T) *memoryBudget {
+func testBudget(t *testing.T, limit int64) *memoryBudget {
 	t.Helper()
 	t.Setenv("GOMEMLIMIT", "off")
 	if err := os.Unsetenv("GOMEMLIMIT"); err != nil {
@@ -53,7 +55,7 @@ func testBudget(t *testing.T) *memoryBudget {
 	}
 	previous := debug.SetMemoryLimit(math.MaxInt64)
 	saved := engineMemory
-	b := new(memoryBudget)
+	b := &memoryBudget{limit: limit}
 	engineMemory = func() *memoryBudget { return b }
 	t.Cleanup(func() { engineMemory = saved; debug.SetMemoryLimit(previous) })
 	return b
@@ -69,22 +71,24 @@ func checkBudget(t *testing.T, b *memoryBudget, n int, want int64) {
 }
 
 func TestMemoryBudget(t *testing.T) {
-	b := testBudget(t)
-	checkBudget(t, b, 0, math.MaxInt64)
-	for _, n := range []int{1, 0, 1, 2, 3, 2, 1, 0} {
-		if n != b.live {
-			b.change(n - b.live)
+	for _, limit := range []int64{64 << 20, 96 << 20} {
+		b := testBudget(t, limit)
+		checkBudget(t, b, 0, math.MaxInt64)
+		for _, n := range []int{1, 0, 1, 2, 3, 2, 1, 0} {
+			if n != b.live {
+				b.change(n - b.live)
+			}
+			want := int64(math.MaxInt64)
+			if n <= 1 {
+				want = limit
+			}
+			checkBudget(t, b, n, want)
 		}
-		want := int64(math.MaxInt64)
-		if n <= 1 {
-			want = 67108864
-		}
-		checkBudget(t, b, n, want)
 	}
 }
 
 func TestMemoryOverrides(t *testing.T) {
-	b := testBudget(t)
+	b := testBudget(t, 64<<20)
 	for _, v := range []string{"off", "96MiB", ""} {
 		t.Run("explicit"+v, func(t *testing.T) {
 			t.Setenv("GOMEMLIMIT", v)
@@ -111,7 +115,7 @@ func TestMemoryOverrides(t *testing.T) {
 }
 
 func TestMemoryConcurrent(t *testing.T) {
-	b := testBudget(t)
+	b := testBudget(t, 64<<20)
 	b.change(1)
 	var group sync.WaitGroup
 	for range 16 {
@@ -123,15 +127,15 @@ func TestMemoryConcurrent(t *testing.T) {
 		})
 	}
 	group.Wait()
-	checkBudget(t, b, 1, 67108864)
+	checkBudget(t, b, 1, 64<<20)
 	b.change(-1)
-	checkBudget(t, b, 0, 67108864)
+	checkBudget(t, b, 0, 64<<20)
 }
 
 func TestMemoryEngineLifecycle(t *testing.T) {
-	b := testBudget(t)
+	b := testBudget(t, 96<<20)
 	first, cfg := livePair(t, "", "")
-	checkBudget(t, b, 1, 67108864)
+	checkBudget(t, b, 1, 96<<20)
 	if first.Up(cfg) == nil {
 		t.Fatal("duplicate Up")
 	}
@@ -140,7 +144,7 @@ func TestMemoryEngineLifecycle(t *testing.T) {
 	if candidate.Up(vpn.NodeConfig{Address: cfg.Address}) == nil {
 		t.Fatal("invalid key accepted")
 	}
-	checkBudget(t, b, 1, 67108864)
+	checkBudget(t, b, 1, 96<<20)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	bad := cfg
@@ -148,25 +152,25 @@ func TestMemoryEngineLifecycle(t *testing.T) {
 	if err := candidate.UpContext(ctx, bad); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel: %v", err)
 	}
-	checkBudget(t, b, 1, 67108864)
+	checkBudget(t, b, 1, 96<<20)
 	next, _ := livePair(t, "", "")
 	checkBudget(t, b, 2, math.MaxInt64)
 	first.Down()
 	first.Down()
-	checkBudget(t, b, 1, 67108864)
+	checkBudget(t, b, 1, 96<<20)
 	next.Down()
-	checkBudget(t, b, 0, 67108864)
+	checkBudget(t, b, 0, 96<<20)
 	cfg.Restore = true
 	if err := candidate.Up(cfg); err != nil {
 		t.Fatal(err)
 	}
-	checkBudget(t, b, 1, 67108864)
+	checkBudget(t, b, 1, 96<<20)
 	var group sync.WaitGroup
 	for range 8 {
 		group.Go(func() { candidate.Down() })
 	}
 	group.Wait()
-	checkBudget(t, b, 0, 67108864)
+	checkBudget(t, b, 0, 96<<20)
 }
 
 // Run only on a disposable OpenWrt guest with an unused awg0.
@@ -180,7 +184,8 @@ func TestMemoryOpenWrt(t *testing.T) {
 	}
 	checkBudget(t, b, 0, math.MaxInt64)
 	first, cfg := livePair(t, "", "")
-	checkBudget(t, b, 1, 67108864)
+	t.Logf("runtime limit: %d bytes", debug.SetMemoryLimit(-1))
+	checkBudget(t, b, 1, b.limit)
 	k := NewKernelEngine()
 	t.Cleanup(func() { k.Down() })
 	ctx, cancel := context.WithCancel(t.Context())
@@ -188,15 +193,15 @@ func TestMemoryOpenWrt(t *testing.T) {
 	if k.(*kernelEngine).UpContext(ctx, cfg) == nil {
 		t.Fatal("cancelled start succeeded")
 	}
-	checkBudget(t, b, 1, 67108864)
+	checkBudget(t, b, 1, b.limit)
 	cfg.Restore = true
 	if err := k.Up(cfg); err != nil {
 		t.Fatal(err)
 	}
 	checkBudget(t, b, 2, math.MaxInt64)
 	first.Down()
-	checkBudget(t, b, 1, 67108864)
+	checkBudget(t, b, 1, b.limit)
 	k.Down()
 	k.Down()
-	checkBudget(t, b, 0, 67108864)
+	checkBudget(t, b, 0, b.limit)
 }

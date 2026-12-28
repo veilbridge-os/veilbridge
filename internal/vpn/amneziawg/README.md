@@ -46,9 +46,17 @@ versions of the Go dependencies must be available locally for offline use.
 
 ## Automatic Go memory limit
 
-On OpenWrt routers with 192–256 MiB of MemTotal (inclusive),
-the first AmneziaWG Go engine start sets a soft Go runtime limit
-of 64 MiB (67,108,864 bytes) for the process. This does not cap RSS.
+On OpenWrt, the first AmneziaWG Go engine start sets a soft process-wide
+Go memory limit based on MemTotal. This does not cap RSS.
+
+| MemTotal (KiB) | Go memory limit |
+| --- | --- |
+| 196608–229375 | 64 MiB |
+| 229376–262144 | 96 MiB |
+
+The 96 MiB setting was chosen from tests on a Cudy router. Neither the
+lower range nor the 224 MiB split has been tested on physical hardware.
+
 The first start checks /etc/openwrt_release and /proc/meminfo once.
 MemAvailable and the number of saved profiles do not affect the decision.
 The policy applies across CPU architectures. It skips unreadable or missing
