@@ -7,14 +7,17 @@
 // connection carrying the reply. The reply to POST /apply is therefore
 // routinely never received, and the bar must say "waiting for the panel to
 // come back", not "error".
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError, api, type ConfigChange } from '@/api/client'
 import { dismissRollback, lastDismissed, showResult } from '@/lib/applyNotice'
+import { barStage } from '@/lib/barStage'
 import { rendered } from '@/lib/draftReview'
 import { deviceSeconds, useDuration } from '@/lib/duration'
+import { pressGuard, SETTLE_MS } from '@/lib/pressGuard'
 import { parseWords, scheduleWords } from '@/lib/schedule'
 import { bandWord, countryName, securityWord } from '@/lib/wifi'
+import { barHeight } from '@/stores/bar'
 import { deviceNames } from '@/stores/deviceNames'
 import { acknowledgeDraft, refreshApply, refreshStaged, submitDraft, useLive } from '@/stores/live'
 import VbIcon from './VbIcon.vue'
@@ -317,6 +320,123 @@ const visible = computed(
   () => applying.value || showDraft.value || finished.value || phase.value === 'awaiting_confirm',
 )
 
+// --- when the bar takes a press ------------------------------------------
+
+const root = ref<HTMLElement | null>(null)
+const guard = pressGuard(() => performance.now())
+/** The buttons look unready while this holds; they stay focusable. */
+const settling = ref(false)
+let settleTimer = 0
+
+/** Said to a screen reader; an attribute only while it holds, so that a button
+ * disabled for its own reason keeps its own. */
+const unready = computed(() => (settling.value ? { 'aria-disabled': true } : {}))
+
+const stage = computed(() =>
+  barStage({
+    visible: visible.value,
+    draft: showDraft.value ? review.value : null,
+    applying: applying.value,
+    phase: phase.value,
+    id: applyState.value?.snapshot_id ?? '',
+    expired: expired.value,
+  }),
+)
+
+function settle() {
+  settling.value = true
+  window.clearTimeout(settleTimer)
+  // A state that came while the tab was in the background has not been seen.
+  if (document.hidden) return
+  guard.shown()
+  settleTimer = window.setTimeout(() => {
+    settling.value = false
+  }, SETTLE_MS + 20)
+}
+const onShown = () => settling.value && settle()
+
+let hadFocus = false
+
+// At once, before anything is drawn: a click between the change and the next
+// frame is refused too.
+watch(
+  stage,
+  (next) => {
+    if (!guard.change(next)) return
+    hadFocus ||= !!root.value?.contains(document.activeElement)
+    settle()
+  },
+  { immediate: true, flush: 'sync' },
+)
+// The pressed button goes away with its state, and the focus with it. It
+// stays in the bar, on the bar itself: on the next button an impatient second
+// Enter would press it.
+watch(
+  stage,
+  () => {
+    const at = document.activeElement
+    if (hadFocus && (!at || at === document.body)) root.value?.focus({ preventScroll: true })
+    hadFocus = false
+  },
+  { flush: 'post' },
+)
+
+/** The pointer or the key the press began with. */
+let held: number | string | null = null
+let letGo = 0
+function onPress(by: number | string) {
+  window.clearTimeout(letGo)
+  held = by
+  guard.press()
+}
+function onKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  if (e.repeat) guard.repeat(e.key === 'Enter')
+  else onPress(e.key)
+}
+/** A press that ended in no click, a scroll above all, is forgotten: it would
+ * be held against the next click of an assistive program, which has no press
+ * of its own. The click, if there is one, comes well within this time. */
+function onRelease(e: PointerEvent | KeyboardEvent) {
+  if (held !== ('key' in e ? e.key : e.pointerId)) return
+  held = null
+  letGo = window.setTimeout(guard.forget, 400)
+}
+function onClick(e: MouseEvent) {
+  if (guard.click()) return
+  e.preventDefault()
+  e.stopPropagation()
+  // The pause has started again, and the buttons say so.
+  settle()
+}
+
+const size = new ResizeObserver(() => {
+  barHeight.value = root.value?.offsetHeight ?? 0
+})
+watch(
+  root,
+  (el) => {
+    size.disconnect()
+    barHeight.value = el?.offsetHeight ?? 0
+    if (el) size.observe(el)
+  },
+  { flush: 'post' },
+)
+// On the document: a finger or a key may be let go outside the bar.
+const RELEASES = ['pointerup', 'pointercancel', 'keyup'] as const
+onMounted(() => {
+  document.addEventListener('visibilitychange', onShown)
+  for (const type of RELEASES) document.addEventListener(type, onRelease, true)
+})
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onShown)
+  for (const type of RELEASES) document.removeEventListener(type, onRelease, true)
+  window.clearTimeout(settleTimer)
+  window.clearTimeout(letGo)
+  size.disconnect()
+  barHeight.value = 0
+})
+
 // Read the version from the actual rendered button, never from a fresh
 // network read on click. A replacement draft gets a different DOM node.
 function acknowledge(event: MouseEvent) {
@@ -386,13 +506,21 @@ function dismiss() {
 <template>
   <div
     v-if="visible"
+    ref="root"
     class="vb-applybar"
     :class="[
       `is-${showDraft ? 'draft' : applying ? 'applying' : phase}`,
-      { 'is-failed': !showDraft && !applying && confirmFailed && !expired && !unreachable },
+      {
+        'is-failed': !showDraft && !applying && confirmFailed && !expired && !unreachable,
+        'is-settling': settling,
+      },
     ]"
     role="region"
-    :aria-label="t('apply.applyNow')"
+    tabindex="-1"
+    :aria-label="t('apply.bar')"
+    @pointerdown.capture="onPress($event.pointerId)"
+    @keydown.capture="onKeydown"
+    @click.capture="onClick"
   >
     <!-- 0. A draft sits on the device and nothing is live yet. This is where
          the operator reads what they are about to do, so it speaks the
@@ -443,14 +571,16 @@ function dismiss() {
       </div>
       <div class="vb-applybar__actions">
         <el-button
+          v-bind="unready"
           v-if="draft.length && !review.failed && !review.changed"
           :key="'discard' + review.version"
           :data-version="review.version"
           :disabled="draftPending"
           @click="discardDraft"
         >{{ t('apply.discard') }}</el-button>
-        <el-button v-if="review.failed" @click="refreshStaged">{{ t('apply.refreshState') }}</el-button>
+        <el-button v-bind="unready" v-if="review.failed" @click="refreshStaged">{{ t('apply.refreshState') }}</el-button>
         <el-button
+          v-bind="unready"
           v-else-if="review.changed"
           :key="'review' + review.version"
           :data-version="review.version"
@@ -459,6 +589,7 @@ function dismiss() {
           {{ t('apply.reviewed') }}
         </el-button>
         <el-button
+          v-bind="unready"
           v-else
           :key="'apply' + review.version"
           :data-version="review.version"
@@ -514,10 +645,10 @@ function dismiss() {
         </p>
       </div>
       <div v-if="!expired" class="vb-applybar__actions">
-        <el-button type="primary" :loading="confirming" @click="confirm">
+        <el-button v-bind="unready" type="primary" :loading="confirming" @click="confirm">
           {{ confirmFailed ? t('apply.retryConfirm') : t('apply.confirm') }}
         </el-button>
-        <el-button @click="revertNow">{{ t('apply.cancelNow') }}</el-button>
+        <el-button v-bind="unready" @click="revertNow">{{ t('apply.cancelNow') }}</el-button>
       </div>
     </template>
 
@@ -532,7 +663,7 @@ function dismiss() {
         </code>
       </div>
       <div class="vb-applybar__actions">
-        <el-button @click="dismiss">{{ t('apply.close') }}</el-button>
+        <el-button v-bind="unready" @click="dismiss">{{ t('apply.close') }}</el-button>
       </div>
     </template>
 
@@ -546,7 +677,7 @@ function dismiss() {
         <p>{{ t('apply.blocked') }}</p>
       </div>
       <div class="vb-applybar__actions">
-        <el-button @click="refreshApply">{{ t('apply.refreshState') }}</el-button>
+        <el-button v-bind="unready" @click="refreshApply">{{ t('apply.refreshState') }}</el-button>
       </div>
     </template>
   </div>
@@ -591,6 +722,19 @@ function dismiss() {
 
   border-top-color: var(--el-color-danger);
   background: var(--el-color-danger-light-9);
+}
+.vb-applybar:focus-visible {
+  outline: 2px solid var(--vb-accent);
+  outline-offset: -4px;
+}
+/* Not ready yet: the look of a disabled button without being one, since a
+   disabled button drops the focus. */
+.vb-applybar.is-settling button {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.vb-applybar button {
+  transition: opacity 0.15s;
 }
 .vb-applybar__ico {
   flex: none;

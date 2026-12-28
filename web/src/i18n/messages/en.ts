@@ -57,6 +57,7 @@ const en = {
     sessionExpired: 'Session expired',
   },
   apply: {
+    bar: 'Changes to the settings',
     draft: 'Draft: {n} changes | Draft: {n} change | Draft: {n} changes',
     draftHint: 'The device is still running the previous settings.',
     review: 'Review',

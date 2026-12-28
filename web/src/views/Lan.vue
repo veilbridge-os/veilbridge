@@ -267,12 +267,9 @@ watch(
   { immediate: true },
 )
 
-// The draft changed, here or in another tab: the reading above is about the
-// previous one.
-watch(
-  () => review.value.version,
-  () => void load(),
-)
+// The draft changed, here or in another tab, or a change was applied or undone:
+// the reading above is about what was there before.
+watch([() => review.value.version, () => applyState.value?.phase], () => void load())
 
 const handoutChanged = computed(
   () => !!heldHandout.value && !sameForm(handoutForm.value, heldHandout.value),

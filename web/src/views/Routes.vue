@@ -1498,6 +1498,12 @@ async function checkRow(r: RuleStatus, target?: string) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+/* The grown target of "Apply again" stops at the row's buttons. */
+@media (width <= 900px) {
+  .vb-rr__act {
+    margin-bottom: -8px;
+  }
+}
 /* A phone (artboard Rules-360): what the screen is about goes last. */
 @container (width < 480px) {
   .vb-rr__intro {

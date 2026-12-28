@@ -98,6 +98,9 @@ export const i18n = createI18n<[MessageSchema], string, false>({
   },
 })
 
+// The page is served as English; a screen reader takes its voice from here.
+document.documentElement.lang = i18n.global.locale.value
+
 // elementLocale returns the Element Plus locale object for the active language,
 // for binding to <el-config-provider>.
 export function elementLocale(code: string): Language {
@@ -107,5 +110,6 @@ export function elementLocale(code: string): Language {
 // setLocale switches the language and persists the choice.
 export function setLocale(code: string) {
   i18n.global.locale.value = code as typeof i18n.global.locale.value
+  document.documentElement.lang = code
   localStorage.setItem(STORAGE_KEY, code)
 }

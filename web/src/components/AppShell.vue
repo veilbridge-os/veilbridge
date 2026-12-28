@@ -9,10 +9,11 @@
 //   - a section we have not built yet is shown disabled and labelled, because
 //     hiding it would make the panel look smaller than the plan while a dead
 //     link would make it look broken.
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { clearToken } from '@/api/client'
+import { barHeight } from '@/stores/bar'
 import { startLive, stopLive, useLive } from '@/stores/live'
 import ApplyBar from './ApplyBar.vue'
 import ShellNav, { type NavItem } from './ShellNav.vue'
@@ -175,31 +176,6 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
 })
 onUnmounted(() => window.removeEventListener('keydown', onKey))
-
-// A locale change must reach Element Plus and our own strings together; the
-// freshness label recomputes on its own because it reads locale.value.
-watch(locale, () => {
-  document.documentElement.lang = String(locale.value)
-})
-
-// The apply bar is never covered, the open menu included: a countdown to an
-// automatic rollback is the one thing that may not be hidden. The drawer ends
-// where the bar begins, and the bar's height changes with its state.
-const barHeight = ref(0)
-let barWatch: ResizeObserver | null = null
-function followBar() {
-  barHeight.value = document.querySelector<HTMLElement>('.vb-applybar')?.offsetHeight ?? 0
-}
-watch(drawer, (open) => {
-  barWatch?.disconnect()
-  barWatch = null
-  if (!open) return
-  followBar()
-  // The bar comes and goes with its state: watch the column it stands in.
-  barWatch = new ResizeObserver(followBar)
-  for (const e of document.querySelectorAll('.vb-content, .vb-applybar')) barWatch.observe(e)
-})
-onUnmounted(() => barWatch?.disconnect())
 </script>
 
 <template>
@@ -277,6 +253,9 @@ onUnmounted(() => barWatch?.disconnect())
       <ApplyBar />
     </div>
 
+    <!-- The apply bar is never covered, the open menu included: a countdown to
+         an automatic rollback is the one thing that may not be hidden. The
+         drawer ends where the bar begins. -->
     <el-drawer
       v-model="drawer"
       direction="ltr"

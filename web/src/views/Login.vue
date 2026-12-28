@@ -11,7 +11,7 @@ const password = ref('')
 const loading = ref(false)
 
 async function submit() {
-  if (!password.value) return
+  if (!password.value || loading.value) return
   loading.value = true
   try {
     await api.login(password.value)
@@ -42,10 +42,10 @@ async function submit() {
             type="password"
             :placeholder="t('login.password')"
             show-password
-            @keyup.enter="submit"
           />
         </el-form-item>
-        <el-button type="primary" :loading="loading" style="width: 100%" @click="submit">
+        <!-- One way in for the button and for Enter: the form's own submit. -->
+        <el-button type="primary" native-type="submit" :loading="loading" style="width: 100%">
           {{ t('login.signIn') }}
         </el-button>
       </el-form>
