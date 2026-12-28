@@ -391,7 +391,7 @@ async function checkPath() {
     <div v-else class="vb-grid" :class="{ 'is-stale': stale }">
       <el-alert
         v-if="protection"
-        class="vb-tile--wide"
+        class="vb-tile--full vb-dash__shut"
         type="error"
         :closable="false"
         :title="t('routes.protectionTitle')"
@@ -660,7 +660,7 @@ async function checkPath() {
       <el-card
         v-if="devices?.traffic"
         class="vb-tile vb-tile--top"
-        :class="{ 'vb-tile--full': !nodes?.length }"
+        :class="{ 'vb-tile--full': !nodes?.length || protection }"
         shadow="never"
       >
         <div class="vb-tile__head">
@@ -869,6 +869,10 @@ async function checkPath() {
   color: inherit;
   text-underline-offset: auto;
   white-space: nowrap;
+}
+/* Closed access: a line across the grid, its way out on a line of its own. */
+.vb-dash__shut p {
+  margin: 0 0 8px;
 }
 .vb-tile__foot {
   display: flex;

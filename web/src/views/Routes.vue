@@ -28,7 +28,10 @@ import {
   type RuleStatus,
   type RulesStatus,
 } from '@/api/client'
+import VbFailed from '@/components/VbFailed.vue'
+import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
+import { waitingRow } from '@/lib/ruleRow'
 import { useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
@@ -264,15 +267,16 @@ function viewOf(r: RuleStatus): RowView {
       } else v.why = t('routes.whyElsewhere', { paths: pathsText(paths) })
       return v
     }
-    case 'applying':
+    case 'applying': {
+      const row = waitingRow(r.reason ?? '', protection.value, applyError.value)
       v.tag = 'warning'
-      v.word = t('routes.stateUnapplied')
-      v.why = r.reason ? t('routes.whyUnappliedFailed') : t('routes.whyUnapplied')
-      // The banner above the list already carries the last apply's error.
-      v.tech = r.reason && r.reason !== applyError.value ? r.reason : ''
+      v.word = t(row.word)
+      v.why = t(row.why)
+      v.tech = row.tech
       v.bad = true
-      v.action = 'apply'
+      v.action = row.apply ? 'apply' : ''
       return v
+    }
     case 'refused':
       v.word = t('routes.stateUnknown')
       v.why = t('routes.whyRefused')
@@ -371,6 +375,12 @@ const form = reactive({ id: '', intent: 'tunnel' as Intent, value: '', note: '',
 const editing = ref('')
 const fieldError = ref('')
 const fieldTech = ref('')
+/** The refusal as the field shows it: our sentence, the router's under it. */
+const fieldSaid = computed(() =>
+  fieldError.value && fieldTech.value
+    ? `${fieldError.value}\n${t('routes.deviceSays', { text: fieldTech.value })}`
+    : fieldError.value,
+)
 /** The router's words when saving failed for a reason the field is not to
  * blame for, or when there is no field to say it at ("the whole internet"). */
 const saveError = ref('')
@@ -738,9 +748,7 @@ async function checkRow(r: RuleStatus, target?: string) {
       <el-skeleton :rows="4" animated />
     </el-card>
 
-    <el-card v-else-if="!st" shadow="never">
-      <el-empty :description="loadError || t('shell.offline')" />
-    </el-card>
+    <VbFailed v-else-if="!st" :title="t('routes.readError')" :said="loadError" @retry="load" />
 
     <template v-else>
       <el-alert v-if="st.offloading" type="warning" :closable="false" show-icon :title="t('routes.offloadTitle')">
@@ -760,7 +768,7 @@ async function checkRow(r: RuleStatus, target?: string) {
       >
         <p class="vb-rr__alertp">
           {{ t('routes.bannerDown') }}
-          <router-link to="/nodes">{{ t('routes.openConn') }}</router-link>
+          <router-link to="/nodes" class="vb-textact vb-rr__inalert">{{ t('routes.openConn') }}</router-link>
         </p>
       </el-alert>
       <el-alert v-if="protection" type="error" :closable="false" show-icon :title="t('routes.protectionTitle')">
@@ -789,16 +797,19 @@ async function checkRow(r: RuleStatus, target?: string) {
       <el-alert
         v-else-if="actionError"
         type="error"
+        :closable="false"
         show-icon
         :title="t('routes.bannerActionTitle')"
-        @close="actionError = ''"
       >
+        <button type="button" class="el-alert__close-btn" :aria-label="t('routes.close')" @click="actionError = ''">
+          <VbIcon name="close" size="sm" />
+        </button>
         <p class="vb-rr__tech">{{ t('routes.deviceSays', { text: actionError }) }}</p>
       </el-alert>
 
       <!-- The connection every rule "through" uses, in facts. -->
       <div class="vb-rr__conn">
-        <VbIcon name="node" class="vb-rr__muted" />
+        <VbIcon name="case" size="sm" class="vb-rr__accent" />
         <template v-if="connView">
           <span>
             {{ t('routes.connLine') }} <strong>{{ t('routes.quoted', { text: connName }) }}</strong>
@@ -808,34 +819,34 @@ async function checkRow(r: RuleStatus, target?: string) {
           </el-tag>
           <span class="vb-rr__cap">{{ connView.fact }}</span>
           <span class="vb-rr__spacer" />
-          <router-link to="/nodes" class="vb-rr__cap">{{ t('routes.connChange', { screen: vpnScreen }) }}</router-link>
+          <router-link to="/nodes" class="vb-textact vb-rr__cap">{{ t('routes.connChange', { screen: vpnScreen }) }}</router-link>
           <span v-if="conn?.detail" class="vb-rr__tech vb-rr__conntech">{{ t('routes.deviceSays', { text: conn.detail }) }}</span>
         </template>
         <template v-else>
           <span>{{ t('routes.connNone') }}</span>
           <span class="vb-rr__spacer" />
-          <router-link to="/nodes" class="vb-rr__cap">{{ t('routes.connChoose', { screen: vpnScreen }) }}</router-link>
+          <router-link to="/nodes" class="vb-textact vb-rr__cap">{{ t('routes.connChoose', { screen: vpnScreen }) }}</router-link>
         </template>
       </div>
 
       <el-card shadow="never" class="vb-rr__card">
-        <template #header>
+        <template v-if="rules.length" #header>
           <div class="vb-rr__cardhead">
-            <VbIcon name="rule" class="vb-rr__muted" />
+            <VbIcon name="path" size="sm" class="vb-rr__muted" />
             <strong>{{ t('routes.listTitle') }}</strong>
             <span class="vb-rr__spacer" />
             <span v-if="refusal" class="vb-rr__hint vb-rr__reason">{{ t('routes.addOffRefusal') }}</span>
-            <el-button v-if="rules.length" size="small" @click="openDialog()">
+            <el-button size="small" @click="openDialog()">
               <VbIcon name="plus" size="sm" class="vb-rr__btnico" />{{ t('routes.add') }}
             </el-button>
           </div>
         </template>
 
         <!-- No rules: not "no data" but a path, with the next step marked. -->
-        <div v-if="!rules.length" class="vb-rr__empty">
-          <VbIcon :name="hasConn ? 'rule' : 'node'" size="xl" class="vb-rr__muted" />
+        <div v-if="!rules.length" class="vb-empty vb-rr__empty">
+          <VbIcon :name="hasConn ? 'path' : 'case'" size="xl" />
           <strong>{{ hasConn ? t('routes.emptyTitle') : t('routes.noConnTitle') }}</strong>
-          <p class="vb-rr__muted">{{ hasConn ? t('routes.emptyText') : t('routes.noConnText') }}</p>
+          <p>{{ hasConn ? t('routes.emptyText') : t('routes.noConnText') }}</p>
           <ol class="vb-rr__steps">
             <li class="vb-rr__step" :class="hasConn ? 'is-done' : 'is-now'">
               <span class="vb-rr__stepn"><VbIcon v-if="hasConn" name="check" size="sm" /><template v-else>1</template></span>
@@ -844,10 +855,14 @@ async function checkRow(r: RuleStatus, target?: string) {
                 <span class="vb-rr__cap">
                   {{ hasConn ? t('routes.step1Have', { name: connName }) : t('routes.step1None', { screen: vpnScreen }) }}
                 </span>
-                <router-link v-if="!hasConn" to="/nodes" class="vb-rr__stepact">
-                  <el-button type="primary" size="small">
-                    <VbIcon name="plus" size="sm" class="vb-rr__btnico" />{{ t('routes.step1Add') }}
-                  </el-button>
+                <!-- A link that looks like a button, not one inside the other:
+                     one stop for Tab. -->
+                <router-link
+                  v-if="!hasConn"
+                  to="/nodes"
+                  class="el-button el-button--primary el-button--small vb-rr__stepact"
+                >
+                  <VbIcon name="plus" size="sm" class="vb-rr__btnico" />{{ t('routes.step1Add') }}
                 </router-link>
               </span>
             </li>
@@ -900,7 +915,7 @@ async function checkRow(r: RuleStatus, target?: string) {
               <span role="columnheader">{{ t('routes.colNote') }}</span>
               <span />
             </div>
-            <template v-for="r in rules" :key="r.id">
+            <div v-for="r in rules" :key="r.id" class="vb-rr__item" role="rowgroup">
               <div class="vb-rr__row" role="row">
                 <span class="vb-rr__state" role="cell">
                   <el-tag size="small" :type="view(r).tag">{{ view(r).word }}</el-tag>
@@ -910,38 +925,36 @@ async function checkRow(r: RuleStatus, target?: string) {
                   <span v-if="r.kind === 'domain'" class="vb-rr__zn">{{ t('routes.domainMark') }}</span>
                 </span>
                 <span class="vb-rr__to" role="cell">
-                  <VbIcon :name="r.target === 'tunnel' ? 'node' : 'globe'" size="sm" class="vb-rr__muted" />
+                  <VbIcon :name="r.target === 'tunnel' ? 'case' : 'globe'" size="sm" class="vb-rr__accent" />
                   {{ toWord(r.target) }}
                 </span>
                 <span class="vb-rr__note" role="cell">
                   <strong v-if="r.note">{{ r.note }}</strong>
                   <span v-if="view(r).why" class="vb-rr__why" :class="{ 'is-bad': view(r).bad }">
-                    <VbIcon name="alert" size="sm" />
+                    <VbIcon :name="view(r).bad ? 'alert' : 'info'" size="sm" />
                     <span>
                       {{ view(r).why }}
                       <span v-if="view(r).tech" class="vb-rr__tech">
                         {{ t('routes.deviceSays', { text: view(r).tech }) }}
                       </span>
-                      <router-link v-if="view(r).action === 'vpn'" to="/nodes" class="vb-rr__act">
+                      <router-link v-if="view(r).action === 'vpn'" to="/nodes" class="vb-textact vb-rr__act">
                         {{ t('routes.chooseConn', { screen: vpnScreen }) }}
                       </router-link>
-                      <el-button
+                      <button
                         v-if="view(r).action === 'apply'"
-                        link
-                        type="primary"
-                        size="small"
-                        class="vb-rr__act"
-                        :loading="working === 'apply'"
+                        type="button"
+                        class="vb-textact vb-rr__act"
+                        :disabled="working === 'apply'"
                         @click="applyNow"
                       >
                         {{ t('routes.applyAgain') }}
-                      </el-button>
+                      </button>
                     </span>
                   </span>
                 </span>
                 <span class="vb-rr__acts" role="cell">
                   <template v-if="r.kind === 'subnet'">
-                    <el-button size="small" :loading="probing === r.id" @click="checkRow(r)">
+                    <el-button size="small" class="vb-rr__checkbtn" :loading="probing === r.id" @click="checkRow(r)">
                       <VbIcon name="target" size="sm" class="vb-rr__btnico" />{{ t('routes.check') }}
                     </el-button>
                     <el-button text size="small" :aria-label="t('routes.edit')" :title="t('routes.edit')" @click="openDialog(r)">
@@ -974,7 +987,7 @@ async function checkRow(r: RuleStatus, target?: string) {
                 </el-alert>
                 <span class="vb-rr__hint">{{ t('routes.checkNote') }}</span>
               </form>
-            </template>
+            </div>
           </div>
           <p class="vb-rr__hint vb-rr__foot">{{ t('routes.foot') }}</p>
         </template>
@@ -1016,7 +1029,7 @@ async function checkRow(r: RuleStatus, target?: string) {
         </el-form-item>
         <el-form-item v-else :label="t('routes.colTo')">
           <span class="vb-rr__to">
-            <VbIcon :name="form.target === 'tunnel' ? 'node' : 'globe'" size="sm" class="vb-rr__muted" />
+            <VbIcon :name="form.target === 'tunnel' ? 'case' : 'globe'" size="sm" class="vb-rr__accent" />
             {{ toWord(form.target) }}
           </span>
         </el-form-item>
@@ -1025,7 +1038,7 @@ async function checkRow(r: RuleStatus, target?: string) {
           <el-tag type="info" class="vb-mono">{{ form.value }}</el-tag>
           <div class="vb-rr__hint vb-rr__under">{{ t('routes.allHint') }}</div>
         </el-form-item>
-        <el-form-item v-else :label="t('routes.net')" :error="fieldError">
+        <VbField v-else :label="t('routes.net')" :error="fieldSaid">
           <el-input
             v-model="form.value"
             class="vb-mono"
@@ -1033,11 +1046,10 @@ async function checkRow(r: RuleStatus, target?: string) {
             @input="clearErrors"
             @keydown.enter="onEnter"
           />
-          <div v-if="fieldTech" class="vb-rr__tech">{{ t('routes.deviceSays', { text: fieldTech }) }}</div>
           <div v-if="!fieldError" class="vb-rr__hint">
             {{ rules.length ? `${t('routes.netHint')} ${t('routes.netHintCheck')}` : t('routes.netHint') }}
           </div>
-        </el-form-item>
+        </VbField>
 
         <el-alert
           v-if="wide"
@@ -1053,8 +1065,10 @@ async function checkRow(r: RuleStatus, target?: string) {
           type="info"
           :closable="false"
           show-icon
-          :title="t('routes.proofDown', { name: connName })"
-        />
+          :title="t('routes.proofDownTitle', { name: connName })"
+        >
+          <p class="vb-rr__alertp">{{ t('routes.proofDown') }}</p>
+        </el-alert>
         <el-alert
           v-else-if="exceptionOf"
           type="info"
@@ -1072,10 +1086,12 @@ async function checkRow(r: RuleStatus, target?: string) {
         </el-alert>
       </el-form>
       <template #footer>
-        <el-button :disabled="saving" @click="closeDialog">{{ t('routes.cancel') }}</el-button>
-        <el-button :type="wide ? 'danger' : 'primary'" :loading="saving" @click="save">
-          {{ wide ? t(wide6 ? 'routes.saveAll6' : 'routes.saveAll', { name: connName }) : t('routes.save') }}
-        </el-button>
+        <div class="vb-rr__dlgfoot">
+          <el-button :disabled="saving" @click="closeDialog">{{ t('routes.cancel') }}</el-button>
+          <el-button :type="wide ? 'danger' : 'primary'" :loading="saving" @click="save">
+            {{ wide ? t(wide6 ? 'routes.saveAll6' : 'routes.saveAll', { name: connName }) : t('routes.save') }}
+          </el-button>
+        </div>
       </template>
     </el-dialog>
   </section>
@@ -1099,13 +1115,20 @@ async function checkRow(r: RuleStatus, target?: string) {
   font-size: 22px;
 }
 .vb-rr__intro {
-  margin: -6px 0 0;
+  margin: 0;
 }
 .vb-rr__spacer {
   flex: 1 1 auto;
 }
 .vb-rr__muted {
   color: var(--vb-muted);
+}
+.vb-rr__accent {
+  flex: none;
+  color: var(--vb-accent);
+}
+.vb-rr__inalert {
+  color: inherit;
 }
 .vb-rr__hint {
   font-size: 12px;
@@ -1114,6 +1137,9 @@ async function checkRow(r: RuleStatus, target?: string) {
 }
 .vb-rr__under {
   width: 100%;
+}
+.el-form-item .vb-rr__hint {
+  margin-top: 4px;
 }
 .vb-rr__cap {
   font-size: 12px;
@@ -1130,13 +1156,17 @@ async function checkRow(r: RuleStatus, target?: string) {
   overflow-wrap: anywhere;
 }
 .vb-rr__alertp {
-  margin: 0 0 6px;
+  margin: 0;
+}
+/* An action inside a message stands apart from its words. */
+.vb-rr .el-alert .el-button {
+  margin: 8px 0 2px;
 }
 .vb-rr__btnico {
   margin-right: 8px;
 }
 .vb-rr__tagico {
-  margin-right: 4px;
+  margin-right: 8px;
   vertical-align: -2px;
 }
 
@@ -1162,23 +1192,17 @@ async function checkRow(r: RuleStatus, target?: string) {
 
 /* The empty screen as a path of three steps. */
 .vb-rr__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 18px 12px;
-  text-align: center;
+  padding: 24px 0 16px;
 }
 .vb-rr__empty p {
   max-width: 560px;
-  margin: 0 0 6px;
 }
 .vb-rr__steps {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  max-width: 860px;
+  max-width: 980px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1194,7 +1218,7 @@ async function checkRow(r: RuleStatus, target?: string) {
   background: var(--vb-surface-2);
 }
 .vb-rr__step.is-now {
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--vb-accent-line);
   background: var(--vb-accent-soft);
 }
 .vb-rr__stepn {
@@ -1212,7 +1236,7 @@ async function checkRow(r: RuleStatus, target?: string) {
   color: var(--vb-muted);
 }
 .vb-rr__step.is-done .vb-rr__stepn {
-  border-color: var(--el-color-success-light-5);
+  border-color: var(--vb-ok-line);
   background: var(--el-color-success-light-9);
   color: var(--el-color-success);
 }
@@ -1230,6 +1254,7 @@ async function checkRow(r: RuleStatus, target?: string) {
 .vb-rr__stepact {
   align-self: flex-start;
   margin-top: 6px;
+  text-decoration: none;
 }
 
 /* The check above the list and under a row. */
@@ -1238,18 +1263,20 @@ async function checkRow(r: RuleStatus, target?: string) {
   flex-direction: column;
   gap: 8px;
   margin: -16px -16px 0;
-  padding: 12px 16px 14px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .vb-rr__probe {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  max-width: 560px;
 }
 .vb-rr__probe .el-input {
-  flex: 1 1 200px;
+  flex: 0 1 292px;
   min-width: 0;
+}
+.vb-rr__rowprobe .el-input {
+  flex-basis: 390px;
 }
 .vb-rr__conntech {
   flex: 1 1 100%;
@@ -1258,8 +1285,8 @@ async function checkRow(r: RuleStatus, target?: string) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 16px 12px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  padding: 12px 16px;
+  border-top: 1px solid var(--el-border-color-lighter);
   background: var(--vb-surface-2);
 }
 
@@ -1270,16 +1297,21 @@ async function checkRow(r: RuleStatus, target?: string) {
 .vb-rr__list {
   display: flex;
   flex-direction: column;
-  margin: 0 -16px;
-  font-size: 13px;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 14px;
+}
+.vb-rr__item {
+  overflow: hidden;
+  border: 1px solid var(--vb-border);
+  border-radius: 12px;
 }
 .vb-rr__row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 /* A long state ("waiting for the domain filter") wraps inside its column
    instead of running over the next one; the panel's font is not bundled, so
@@ -1306,13 +1338,12 @@ async function checkRow(r: RuleStatus, target?: string) {
   overflow-wrap: anywhere;
 }
 .vb-rr__dest {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
 }
 .vb-rr__zn {
   margin-left: 6px;
-  font-family: var(--vb-font-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--vb-muted);
 }
 .vb-rr__to {
@@ -1344,20 +1375,21 @@ async function checkRow(r: RuleStatus, target?: string) {
 .vb-rr__act {
   display: block;
   width: fit-content;
-  margin-top: 2px;
-  font-size: 12px;
 }
 .vb-rr__acts {
   display: flex;
   gap: 4px;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: flex-end;
 }
 .vb-rr__acts .el-button + .el-button {
   margin-left: 0;
 }
+.vb-rr__checkbtn {
+  margin-right: auto;
+}
 .vb-rr__foot {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
 }
 
 /* The dialog's first step: what the person wants. */
@@ -1373,7 +1405,7 @@ async function checkRow(r: RuleStatus, target?: string) {
   align-items: flex-start;
   padding: 10px 12px;
   border: 1px solid var(--vb-border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--vb-surface);
   color: inherit;
   font: inherit;
@@ -1412,6 +1444,22 @@ async function checkRow(r: RuleStatus, target?: string) {
   gap: 2px;
   min-width: 0;
 }
+/* The button names the connection, and a name can be long: it wraps. */
+.vb-rr__dlgfoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.vb-rr__dlgfoot .el-button.el-button {
+  height: auto;
+  min-height: 44px;
+  max-width: 100%;
+  margin: 0;
+  padding-block: 8px;
+  line-height: 1.35;
+  white-space: normal;
+}
 .vb-rr__notefield {
   margin-top: 18px;
 }
@@ -1420,18 +1468,43 @@ async function checkRow(r: RuleStatus, target?: string) {
   .vb-rr__row {
     /* Fixed widths where content varies per row: every row is its own grid.
        220 is the actions with the spinner of a running check. */
-    grid-template-columns: 170px minmax(120px, 1fr) minmax(130px, 1fr) minmax(200px, 2fr) 220px;
-    gap: 8px 12px;
-    padding: 10px 16px;
+    grid-template-columns: 190px minmax(115px, 1fr) minmax(130px, 1fr) minmax(180px, 2fr) 220px;
+    gap: 8px 16px;
+    padding: 8px 16px;
   }
   .vb-rr__row--th {
     display: grid;
   }
-  .vb-rr__acts {
-    justify-content: flex-end;
+  .vb-rr__list {
+    gap: 0;
+    margin: 0 -16px;
+    font-size: 13px;
+  }
+  .vb-rr__item {
+    border-width: 1px 0 0;
+    border-radius: 0;
+  }
+  .vb-rr__checkbtn {
+    margin-right: 0;
+  }
+  /* The check of a rule starts under its network. */
+  .vb-rr__rowprobe {
+    padding-left: 222px;
+  }
+  .vb-rr__foot {
+    padding-top: 12px;
   }
   .vb-rr__steps {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* A phone (artboard Rules-360): what the screen is about goes last. */
+@container (width < 480px) {
+  .vb-rr__intro {
+    order: 1;
+  }
+  .vb-rr__probe .el-input {
+    flex-basis: 100%;
   }
 }
 </style>

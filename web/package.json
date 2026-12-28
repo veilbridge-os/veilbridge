@@ -9,7 +9,7 @@
     "build:maps": "vite build --sourcemap hidden --outDir ../dist/web-maps --emptyOutDir",
     "preview": "vite preview",
     "gen-api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.ts",
-    "lint": "biome check src && node scripts/check-i18n-keys.mjs && node --test scripts/egress.test.mjs scripts/uplink.test.mjs scripts/uplinkForm.test.mjs scripts/applyNotice.test.mjs scripts/draftReview.test.mjs scripts/refusal.test.mjs scripts/lanForm.test.mjs",
+    "lint": "biome check src && node scripts/check-i18n-keys.mjs && node --test scripts/egress.test.mjs scripts/ruleRow.test.mjs scripts/uplink.test.mjs scripts/uplinkForm.test.mjs scripts/applyNotice.test.mjs scripts/draftReview.test.mjs scripts/refusal.test.mjs scripts/lanForm.test.mjs",
     "lint:fix": "biome check --write src",
     "format": "biome format --write src"
   },

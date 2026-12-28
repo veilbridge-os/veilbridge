@@ -49,6 +49,11 @@ export const VbGlobe = strokeIcon(
   '<circle cx="10" cy="10" r="7.5"></circle><path d="M2.5 10h15M10 2.5c2 2.4 3 4.9 3 7.5s-1 5.1-3 7.5c-2-2.4-3-4.9-3-7.5s1-5.1 3-7.5z"></path>',
 )
 
+export const VbCase = strokeIcon(
+  'VbCase',
+  '<rect x="3" y="6.5" width="14" height="10" rx="1.8"></rect><path d="M7 6.5V4.8c0-.7.6-1.3 1.3-1.3h3.4c.7 0 1.3.6 1.3 1.3v1.7M3 11h14M10 10v2"></path>',
+)
+
 export const VbPath = strokeIcon(
   'VbPath',
   '<circle cx="5" cy="15" r="2"></circle><circle cx="15" cy="5" r="2"></circle><path d="M7 15h4a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h4"></path>',

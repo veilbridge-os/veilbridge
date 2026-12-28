@@ -54,6 +54,7 @@ import {
   VbBan,
   VbBridge,
   VbCable,
+  VbCase,
   VbDice,
   VbForward,
   VbGlobe,
@@ -113,6 +114,8 @@ const REGISTRY: Record<string, Component> = {
   // Something folded: there is more under it, there is less to see.
   more: ArrowDown,
   less: ArrowUp,
+  // The connection the rules go through (artboard Rules-1440).
+  case: VbCase,
   // Static routes (#48): a path between two points.
   route: Connection,
   // The guest network (#58): a person, as on the artboard.

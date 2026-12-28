@@ -1302,6 +1302,9 @@ const en = {
     },
   },
   routes: {
+    close: 'Close',
+    readError:
+      'The rules could not be read: the router answered with an error. The other sections work.',
     title: 'Routing rules',
     intro:
       "Where the traffic of the devices on your home network goes for the networks you name: through the VPN connection, or directly through the provider. A rule acts for every device, by the destination address; the guest network is not touched. Networks the connection itself sends (a workplace's network, for one) are reachable without rules.",
@@ -1339,6 +1342,7 @@ const en = {
     stateBlocked: 'blocked',
     stateOverridden: 'overridden',
     stateUnapplied: 'not applied',
+    stateInactive: 'not in effect',
     stateUnknown: 'unknown',
     statePending: 'waiting for the domain filter',
     stateLeak: 'goes directly',
@@ -1366,6 +1370,7 @@ const en = {
       'the rule asks for "through the connection", and the router sends these addresses directly now.',
     whyElsewhere: 'not in effect: {paths}',
     whyUnapplied: 'saved, but the router still has the previous set of rules.',
+    whyProtection: 'not in effect: the router has closed access until the rules are applied',
     whyUnappliedFailed:
       'saved, but the router still has the previous set of rules: the last apply failed.',
     whyRefused: 'the router could not say where traffic to this network goes.',
@@ -1480,8 +1485,9 @@ const en = {
       'The whole internet over IPv4. The network is filled in; there is no need to change it.',
     note: 'Note',
     noteHint: 'For yourself: what this network is.',
-    proofDown:
-      'If "{name}" stops working, traffic to this network will be blocked, not sent directly — so your address is not exposed. A backup exit will come with the list of exits.',
+    proofDownTitle:
+      'If "{name}" stops working, traffic to this network will be blocked, not sent directly — so your address is not exposed.',
+    proofDown: 'A backup exit will come with the list of exits.',
     proofAllTitle: 'The whole IPv4 internet of every device will go through "{name}".',
     proofAll:
       'If the connection stops, nobody on the network has internet over IPv4 until it is back or you delete the rule. The panel stays reachable. The rule does not cover IPv6: if your provider gives IPv6, sites reached over it go directly.',
