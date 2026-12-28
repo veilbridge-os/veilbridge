@@ -21,6 +21,7 @@ import {
   type LANStatus,
   type ReservedAddress,
 } from '@/api/client'
+import VbFailed from '@/components/VbFailed.vue'
 import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
@@ -434,12 +435,7 @@ async function discard(event: MouseEvent) {
       </div>
     </el-card>
 
-    <el-card v-else-if="!hasLAN && loadError" shadow="never">
-      <div class="vb-empty">
-        <VbIcon name="alert" size="xl" />
-        <p>{{ loadError }}</p>
-      </div>
-    </el-card>
+    <VbFailed v-else-if="!hasLAN && loadError" :title="t('lan.readError')" :said="loadError" @retry="load" />
 
     <!-- 3. The device has no local network. A state of the box, not an error:
          an x86 gateway with one interface looks exactly like this. -->
@@ -594,7 +590,11 @@ async function discard(event: MouseEvent) {
 
         <el-form label-position="top" :disabled="busy">
           <VbField>
-            <el-switch v-model="handoutForm.enabled" :active-text="t('lan.handoutSwitch')" />
+            <el-switch
+              v-model="handoutForm.enabled"
+              :active-text="t('lan.handoutSwitch')"
+              :aria-label="t('lan.handoutSwitch')"
+            />
             <div class="vb-lan__hint">
               {{ handoutForm.enabled ? t('lan.handoutOnHint') : t('lan.handoutOffHint') }}
             </div>

@@ -10,7 +10,7 @@
 // Every change here is dangerous (D-69): nothing applies from this screen, it
 // only drafts, and the apply bar runs the draft under the confirmation window.
 // The device is the one validator; its refusals land at the field they name.
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ApiError,
@@ -22,6 +22,7 @@ import {
   type LANStatus,
   type PortForward,
 } from '@/api/client'
+import VbFailed from '@/components/VbFailed.vue'
 import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
@@ -153,6 +154,18 @@ function deviceName(ip: string): string {
 
 const ownRules = computed(() => rules.value.filter((r) => !r.system))
 const firmwareCount = computed(() => rules.value.length - ownRules.value.length)
+/** The numbers behind the folded line: "1–9", and "1–8, 10" once a rule of
+ * the operator's own stands among them. */
+const firmwareNumbers = computed(() => {
+  const runs: [number, number][] = []
+  rules.value.forEach((r, i) => {
+    if (!r.system) return
+    const last = runs.at(-1)
+    if (last && last[1] === i) last[1] = i + 1
+    else runs.push([i + 1, i + 1])
+  })
+  return runs.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(', ')
+})
 
 interface Opening {
   kind: 'rule' | 'forward'
@@ -501,6 +514,13 @@ function openRule(r?: FirewallRule) {
   ruleOpen.value = true
 }
 
+/** The button is gone once pressed: the focus goes to what it opened. */
+async function openAdvanced() {
+  advanced.value = true
+  await nextTick()
+  document.querySelector<HTMLElement>('.vb-fw__family input:checked')?.focus()
+}
+
 // "All protocols" excludes the others, and choosing another undoes "all".
 watch(
   () => [...ruleForm.value.protocols],
@@ -626,12 +646,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       </div>
     </el-card>
 
-    <el-card v-else-if="!fw" shadow="never">
-      <div class="vb-empty">
-        <VbIcon name="alert" size="xl" />
-        <p>{{ loadError || t('shell.offline') }}</p>
-      </div>
-    </el-card>
+    <VbFailed v-else-if="!fw" :title="t('fw.readError')" :said="loadError" @retry="load" />
 
     <template v-else>
       <el-alert
@@ -709,7 +724,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
                 :model-value="f.enabled"
                 :disabled="busy"
                 :loading="working === `f:${f.id}`"
-                :aria-label="t('fw.fwdOn')"
+                :aria-label="`${t('fw.fwdOn')}: ${f.name || f.externalPort}`"
                 @change="toggleForward(f)"
               />
             </span>
@@ -733,7 +748,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
             </span>
           </div>
         </div>
-        <p v-if="forwards.length" class="vb-fw__hint">{{ t('fw.fwdHint') }}</p>
+        <p class="vb-fw__hint">{{ t('fw.fwdHint') }}</p>
       </el-card>
       <el-alert v-else type="info" :closable="false" show-icon :title="t('fw.noLocal')">
         <template #icon><VbIcon name="forward" size="sm" /></template>
@@ -768,7 +783,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           </div>
           <div class="vb-fw__row vb-fw__row--sys" role="row">
             <span class="vb-fw__cell--grip"><VbIcon name="lock" size="sm" class="vb-fw__muted" /></span>
-            <span class="vb-mono vb-fw__muted vb-fw__nowrap">1–{{ firmwareCount }}</span>
+            <span class="vb-mono vb-fw__muted vb-fw__cell--n">{{ firmwareNumbers }}</span>
             <span class="vb-fw__cell--span">
               <strong class="vb-fw__nowide">{{ t('fw.firmware', { n: firmwareCount }) }}</strong>
               <strong class="vb-fw__phone">{{ t('fw.firmwareShort') }}</strong>
@@ -808,7 +823,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
                 :model-value="row.rule.enabled"
                 :disabled="busy"
                 :loading="working === `r:${row.rule.id}`"
-                :aria-label="t('fw.ruleOn')"
+                :aria-label="`${t('fw.ruleOn')}: ${row.rule.name || row.rule.id}`"
                 @change="toggleRule(row.rule)"
               />
             </span>
@@ -841,6 +856,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
                 <el-button v-if="!row.rule.unsupported?.length" text size="small" :disabled="busy" :aria-label="t('fw.edit')" @click="openRule(row.rule)">
                   <VbIcon name="edit" size="sm" /><span class="vb-fw__actlabel">{{ t('fw.edit') }}</span>
                 </el-button>
+                <span v-else class="vb-fw__noedit" />
                 <el-button text size="small" :disabled="busy" :aria-label="t('fw.remove')" @click="removeRule(row.rule)">
                   <VbIcon name="trash" size="sm" /><span class="vb-fw__actlabel">{{ t('fw.remove') }}</span>
                 </el-button>
@@ -936,7 +952,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           <el-input v-model="fwdForm.address" class="vb-mono" placeholder="192.168.1.50" />
         </VbField>
         <VbField>
-          <el-switch v-model="fwdForm.enabled" :active-text="t('fw.fwdOn')" />
+          <el-switch v-model="fwdForm.enabled" :active-text="t('fw.fwdOn')" :aria-label="t('fw.fwdOn')" />
         </VbField>
       </el-form>
       <el-alert v-if="fwdError" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="fwdError" />
@@ -990,10 +1006,10 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           <el-input v-model="ruleForm.ports" class="vb-mono" :disabled="!portsApply" :placeholder="t('fw.portsPlaceholder')" />
           <div class="vb-fw__hint">{{ portsApply ? t('fw.portsAny') : t('fw.portsNone') }}</div>
         </VbField>
-        <el-button v-if="!advanced" size="small" class="vb-fw__more" @click="advanced = true">
+        <el-button v-if="!advanced" size="small" class="vb-fw__more" @click="openAdvanced">
           {{ t('fw.advanced') }}<VbIcon name="more" size="sm" class="vb-fw__after" />
         </el-button>
-        <VbField v-else :label="t('fw.family')" :error="ruleErrors.family">
+        <VbField v-else class="vb-fw__family" :label="t('fw.family')" :error="ruleErrors.family">
           <el-radio-group v-model="ruleForm.family">
             <el-radio-button value="">{{ t('fw.familyBoth') }}</el-radio-button>
             <el-radio-button value="ipv4">IPv4</el-radio-button>
@@ -1014,7 +1030,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           {{ t('fw.putBefore', { name: blocker.name || blocker.id }) }}
         </el-button>
         <VbField>
-          <el-switch v-model="ruleForm.enabled" :active-text="t('fw.ruleOn')" />
+          <el-switch v-model="ruleForm.enabled" :active-text="t('fw.ruleOn')" :aria-label="t('fw.ruleOn')" />
         </VbField>
       </el-form>
       <el-alert v-if="ruleError" type="error" :closable="false" show-icon :title="t('fw.refused')" :description="ruleError" />
@@ -1270,6 +1286,16 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
 .vb-fw__acts .el-button + .el-button {
   margin-left: 0;
 }
+/* The place of "Change" where there is none: the arrows keep their column. */
+.vb-fw__noedit {
+  flex: none;
+  width: 36px;
+}
+@media (width <= 900px) {
+  .vb-fw__noedit {
+    width: 44px;
+  }
+}
 .vb-fw__actions {
   display: flex;
   justify-content: flex-end;
@@ -1501,6 +1527,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .vb-fw__noedit,
   .vb-fw__list--rules .vb-fw__acts:empty {
     display: none;
   }

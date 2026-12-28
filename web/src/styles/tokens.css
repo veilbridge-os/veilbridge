@@ -299,6 +299,10 @@ h1 {
   padding: 0 8px;
   font-weight: 500;
 }
+/* The library gives every icon in a tag the hand of its close button. */
+.el-tag.el-tag .vb-ico {
+  cursor: inherit;
+}
 .el-tag.el-tag.el-tag--primary:not(.el-tag--dark) {
   --el-tag-text-color: var(--vb-accent-ink);
   --el-tag-border-color: var(--vb-accent-line);
@@ -435,6 +439,11 @@ h1 {
   top: 10px;
   right: 12px;
 }
+.el-alert.el-alert button.el-alert__close-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+}
 .el-alert.el-alert:has(.el-alert__close-btn) .el-alert__content {
   padding-right: 24px;
 }
@@ -494,10 +503,101 @@ h1 {
   font-weight: 600;
 }
 
-/* A finger needs 44; below this width the panel is driven by one. */
+/* For a screen reader only. */
+.vb-sr {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+/* An action or a link that reads as a word in the text. */
+.vb-textact {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vb-accent-ink);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.vb-textact:disabled {
+  color: var(--el-disabled-text-color);
+  cursor: not-allowed;
+}
+
+/* A finger needs 44; below this width the panel is driven by one. The rules
+   are here and not on the screens, so a new screen gets them for free. Where
+   the look stays smaller than the target (a word, a switch, a track), the
+   target grows and gives the room back with a negative margin. */
 @media (width <= 900px) {
   .el-button.el-button--small.el-button--small:not(.is-link) {
     height: 44px;
+  }
+  .el-button.el-button--small.el-button--small.is-text {
+    min-width: 44px;
+  }
+  .el-dropdown-menu__item.el-dropdown-menu__item,
+  .el-checkbox.el-checkbox,
+  .el-radio.el-radio {
+    box-sizing: border-box;
+    min-height: 44px;
+  }
+  .el-select-dropdown__item.el-select-dropdown__item {
+    height: 44px;
+    line-height: 44px;
+  }
+  /* The track's own 4px belong to its options: 36 on the eye, 44 to a finger. */
+  .el-radio-group:has(> .el-radio-button) {
+    padding-block: 0;
+  }
+  .el-radio-group .el-radio-button.el-radio-button {
+    padding-block: 4px;
+  }
+  .el-switch.el-switch {
+    box-sizing: border-box;
+    min-width: 44px;
+    height: 44px;
+    margin: -6px -2px;
+    padding-inline: 2px;
+  }
+  .el-alert.el-alert button.el-alert__close-btn {
+    top: -4px;
+    right: -3px;
+    width: 44px;
+    height: 44px;
+  }
+  .vb-textact {
+    display: inline-block;
+    min-width: 44px;
+    margin-block: -14px;
+    padding-block: 14px;
+  }
+  summary {
+    margin-block: -12px;
+    padding-block: 14px;
+  }
+  /* The two steppers stand side by side: one above the other each is 21. */
+  .el-input-number.el-input-number.is-controls-right .el-input-number__increase,
+  .el-input-number.el-input-number.is-controls-right .el-input-number__decrease {
+    --el-input-number-controls-height: 44px;
+
+    top: 0;
+    right: 0;
+    bottom: auto;
+    width: 44px;
+    border-bottom: 0;
+    background: none;
+  }
+  .el-input-number.el-input-number.is-controls-right .el-input-number__decrease {
+    right: 44px;
+  }
+  .el-input-number.el-input-number.is-controls-right .el-input__wrapper {
+    padding-right: 96px;
   }
 }
 

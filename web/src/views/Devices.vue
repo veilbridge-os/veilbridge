@@ -26,7 +26,7 @@
 // A name and "I know this device" are the panel's own notes: they change
 // nothing on the network and take effect at once (D-95). Reserving an address
 // does change the network, so it goes through the apply bar like on 05.
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError, api, type Device, type DeviceList } from '@/api/client'
 import VbIcon from '@/components/VbIcon.vue'
@@ -237,11 +237,32 @@ const draftName = ref('')
 const rowError = ref<Record<string, string>>({})
 const saving = ref('')
 
-function startRename(d: Device) {
+async function startRename(d: Device) {
   editing.value = d.mac
   draftName.value = d.name ?? ''
   rowError.value = {}
+  await nextTick()
+  focusName()
 }
+const focusName = () => document.getElementById(`name-${editing.value}`)?.focus()
+
+function endRename() {
+  const mac = editing.value
+  editing.value = ''
+  void focusMenu(mac)
+}
+
+/** Back to the row's «⋯»: the menu item that opened a window is gone by the
+ * time it closes, and the focus would fall to the page. */
+let menuMac = ''
+async function focusMenu(mac = menuMac) {
+  await nextTick()
+  document.querySelector<HTMLElement>(`[data-menu="${mac}"]`)?.focus()
+}
+/** The details can end in naming: then the field takes the focus. */
+const detailsClosed = () => (editing.value ? focusName() : focusMenu())
+/** Opened over the details, a window gives the focus back to them by itself. */
+const overClosed = () => details.value === null && focusMenu()
 
 function explain(e: unknown): string {
   if (e instanceof ApiError && e.status === 409) return t('dev.tooMany')
@@ -267,7 +288,13 @@ async function act(mac: string, run: () => Promise<void>) {
 }
 
 async function saveName(d: Device) {
-  if (await act(d.mac, () => api.nameDevice(d.mac, draftName.value))) editing.value = ''
+  if (await act(d.mac, () => api.nameDevice(d.mac, draftName.value))) endRename()
+}
+
+/** On the press, not the release: the release may belong to the Enter that
+ * chose "Name it" in the menu. */
+function enterName(d: Device, e: Event) {
+  if (e instanceof KeyboardEvent && !e.isComposing) void saveName(d)
 }
 
 const know = (d: Device) => act(d.mac, () => api.markDevicesKnown([d.mac]))
@@ -444,16 +471,21 @@ async function confirmBlock() {
   if (d && (await stageInternet(d, false))) blocking.value = null
 }
 
-function onMenu(d: Device, cmd: string) {
-  if (cmd === 'rename') startRename(d)
-  else if (cmd === 'know') void know(d)
-  else if (cmd === 'pin') void pin(d)
-  else if (cmd === 'unpin') void unpin(d)
-  else if (cmd === 'details') details.value = d.mac
-  else if (cmd === 'inetOff') askBlock(d)
-  else if (cmd === 'inetOn') void stageInternet(d, true)
-  else if (cmd === 'schedule') askSchedule(d)
-  else if (cmd === 'wake') void wake(d)
+async function onMenu(d: Device, cmd: string) {
+  menuMac = d.mac
+  if (cmd === 'rename') return startRename(d)
+  if (cmd === 'details') {
+    details.value = d.mac
+    return
+  }
+  if (cmd === 'inetOff') return askBlock(d)
+  if (cmd === 'schedule') return askSchedule(d)
+  if (cmd === 'know') await know(d)
+  else if (cmd === 'pin') await pin(d)
+  else if (cmd === 'unpin') await unpin(d)
+  else if (cmd === 'inetOn') await stageInternet(d, true)
+  else if (cmd === 'wake') await wake(d)
+  void focusMenu()
 }
 
 // --- details --------------------------------------------------------------
@@ -575,201 +607,203 @@ const remembered = (d: Device) => !!d.name || !d.new
               </el-select>
             </label>
           </template>
+          <p v-if="query.trim()" class="vb-dev__hint vb-dev__found" role="status">
+            {{ t('dev.found', { n: shown.length, total: devices.length }) }}
+          </p>
         </div>
 
         <el-card shadow="never" class="vb-dev__card">
-        <div class="vb-dev__list" role="table">
-          <div class="vb-dev__row vb-dev__row--th" role="row">
-            <span>{{ t('dev.colDevice') }}</span>
-            <span>{{ t('dev.colLink') }}</span>
-            <span>{{ t('dev.colAddress') }}</span>
-            <span v-if="inetCol">{{ traffic ? t('dev.colInternetTraffic') : t('dev.colInternet') }}</span>
-            <span />
-          </div>
-          <div
-            v-for="d in paged"
-            :key="d.mac"
-            class="vb-dev__row"
-            :class="{ 'is-new': d.new, 'is-off': !d.online, 'has-inet': inetCol }"
-            role="row"
-          >
-            <!-- Naming happens in the row itself (artboard Dev-Actions 1). -->
-            <template v-if="editing === d.mac">
-              <div class="vb-dev__edit">
-                <p class="vb-dev__name vb-dev__hint">
-                  <strong :class="{ 'vb-mono': !d.name && d.reportedName }">{{ displayName(d) || t('dev.noName') }}</strong>
-                  <el-tag v-if="d.new" size="small">{{ t('dev.isNew') }}</el-tag>
-                  {{ linkText(d, false) }} · <span class="vb-mono">{{ ipv4(d) || d.mac }}</span>
-                </p>
-                <label :for="`name-${d.mac}`" class="vb-dev__label">{{ t('dev.nameLabel') }}</label>
-                <div class="vb-dev__field">
-                <el-input
-                  :id="`name-${d.mac}`"
-                  v-model="draftName"
-                  maxlength="64"
-                  :placeholder="displayName(d) || t('dev.namePlaceholder')"
-                  @keyup.enter="saveName(d)"
-                  @keyup.esc="editing = ''"
-                />
-                  <el-button @click="editing = ''">{{ t('dev.cancel') }}</el-button>
-                  <el-button
-                    type="primary"
-                    :loading="saving === d.mac"
-                    @click="saveName(d)"
-                  >
-                    {{ t('dev.save') }}
-                  </el-button>
+          <div class="vb-dev__list" role="table">
+            <div class="vb-dev__row vb-dev__row--th" role="row">
+              <span>{{ t('dev.colDevice') }}</span>
+              <span>{{ t('dev.colLink') }}</span>
+              <span>{{ t('dev.colAddress') }}</span>
+              <span v-if="inetCol">{{ traffic ? t('dev.colInternetTraffic') : t('dev.colInternet') }}</span>
+              <span />
+            </div>
+            <div
+              v-for="d in paged"
+              :key="d.mac"
+              class="vb-dev__row"
+              :class="{ 'is-new': d.new, 'is-off': !d.online, 'has-inet': inetCol }"
+              role="row"
+            >
+              <!-- Naming happens in the row itself (artboard Dev-Actions 1). -->
+              <template v-if="editing === d.mac">
+                <div class="vb-dev__edit">
+                  <p class="vb-dev__name vb-dev__hint">
+                    <strong :class="{ 'vb-mono': !d.name && d.reportedName }">{{ displayName(d) || t('dev.noName') }}</strong>
+                    <el-tag v-if="d.new" size="small">{{ t('dev.isNew') }}</el-tag>
+                    {{ linkText(d, false) }} · <span class="vb-mono">{{ ipv4(d) || d.mac }}</span>
+                  </p>
+                  <label :for="`name-${d.mac}`" class="vb-dev__label">{{ t('dev.nameLabel') }}</label>
+                  <div class="vb-dev__field">
+                    <el-input
+                      :id="`name-${d.mac}`"
+                      v-model="draftName"
+                      maxlength="64"
+                      :placeholder="displayName(d) || t('dev.namePlaceholder')"
+                      @keydown.enter="enterName(d, $event)"
+                      @keyup.esc="endRename"
+                    />
+                    <el-button @click="endRename">{{ t('dev.cancel') }}</el-button>
+                    <el-button
+                      type="primary"
+                      :loading="saving === d.mac"
+                      @click="saveName(d)"
+                    >
+                      {{ t('dev.save') }}
+                    </el-button>
+                  </div>
+                  <p class="vb-dev__hint">{{ t('dev.nameHint') }} {{ t('dev.nameSaveHint') }}</p>
+                  <p v-if="rowError[d.mac]" class="vb-dev__err">{{ rowError[d.mac] }}</p>
                 </div>
-                <p class="vb-dev__hint">{{ t('dev.nameHint') }} {{ t('dev.nameSaveHint') }}</p>
-                <p v-if="rowError[d.mac]" class="vb-dev__err">{{ rowError[d.mac] }}</p>
-              </div>
-            </template>
-            <template v-else>
-              <span class="vb-dev__cell--dev">
-                <span class="vb-dev__name">
-                  <strong v-if="d.name">{{ d.name }}</strong>
-                  <strong v-else-if="d.reportedName" class="vb-dev__muted vb-mono">{{ d.reportedName }}</strong>
-                  <strong v-else class="vb-dev__muted">{{ t('dev.noName') }}</strong>
-                  <el-tag v-if="d.new" size="small">{{ t('dev.isNew') }}</el-tag>
-                  <el-tag v-if="d.privateAddress" size="small" type="info">
-                    <VbIcon name="eye" size="sm" class="vb-dev__tagico" />{{ t('dev.private') }}
-                  </el-tag>
-                  <el-tag v-if="d.here" size="small" type="info">{{ t('dev.here') }}</el-tag>
-                </span>
-                <span v-if="!d.name && d.reportedName" class="vb-dev__muted vb-dev__small">
-                  {{ t('dev.reported') }}
-                </span>
-                <span v-else-if="d.name && d.reportedName && d.reportedName !== d.name" class="vb-dev__muted vb-dev__small">
-                  {{ t('dev.dReported') }}: {{ d.reportedName }}
-                </span>
-              </span>
-              <span class="vb-dev__cell--link" :class="{ 'vb-dev__muted': !d.online }">
-                <VbIcon
-                  v-if="d.online"
-                  :name="linkIcon(d)"
-                  size="sm"
-                  :class="linkIcon(d) === 'wifi-weak' ? 'vb-dev__weak' : 'vb-dev__muted'"
-                />
-                {{ linkText(d) }}
-              </span>
-              <span class="vb-dev__cell--addr">
-                <span v-if="ipv4(d) || ipv6(d)[0]" class="vb-mono">{{ ipv4(d) || ipv6(d)[0] }}</span>
-                <span v-else class="vb-dev__muted">{{ t('dev.noAddress') }}</span>
-                <span class="vb-mono vb-dev__muted vb-dev__small">{{ d.mac }}</span>
-                <span v-if="d.reservedIp" class="vb-dev__muted vb-dev__small">{{ t('dev.pinned') }}</span>
-              </span>
-              <span v-if="inetCol" class="vb-dev__cell--inet">
-                <span v-if="canBlock" class="vb-dev__cell--dev">
-                  <el-tag v-if="inet(d).tag" size="small" :type="inet(d).type || undefined">
-                    <VbIcon :name="d.internet === 'blocked' ? 'ban' : 'calendar'" size="sm" class="vb-dev__tagico" />{{ inet(d).tag }}
-                  </el-tag>
-                  <span
-                    v-if="inet(d).cap"
-                    :class="[
-                      { 'vb-dev__small': inet(d).tag },
-                      d.schedule && !clock?.synced ? 'vb-dev__weak' : 'vb-dev__muted',
-                    ]"
-                  >
-                    {{ inet(d).cap }}
+              </template>
+              <template v-else>
+                <span class="vb-dev__cell--dev">
+                  <span class="vb-dev__name">
+                    <strong v-if="d.name">{{ d.name }}</strong>
+                    <strong v-else-if="d.reportedName" class="vb-dev__muted vb-mono">{{ d.reportedName }}</strong>
+                    <strong v-else class="vb-dev__muted">{{ t('dev.noName') }}</strong>
+                    <el-tag v-if="d.new" size="small">{{ t('dev.isNew') }}</el-tag>
+                    <el-tag v-if="d.privateAddress" size="small" type="info">
+                      <VbIcon name="eye" size="sm" class="vb-dev__tagico" />{{ t('dev.private') }}
+                    </el-tag>
+                    <el-tag v-if="d.here" size="small" type="info">{{ t('dev.here') }}</el-tag>
+                  </span>
+                  <span v-if="!d.name && d.reportedName" class="vb-dev__muted vb-dev__small">
+                    {{ t('dev.reported') }}
+                  </span>
+                  <span v-else-if="d.name && d.reportedName && d.reportedName !== d.name" class="vb-dev__muted vb-dev__small">
+                    {{ t('dev.dReported') }}: {{ d.reportedName }}
                   </span>
                 </span>
-                <span v-if="traffic" class="vb-dev__traffic vb-dev__muted vb-mono">{{ trafficLine(d) }}</span>
-              </span>
-              <span class="vb-dev__acts">
-                <!-- One main action in a row: naming, where there is no name
-                     yet (artboard Dev-Main). The rest are in the menu. -->
-                <el-button
-                  v-if="!d.name"
-                  size="small"
-                  :disabled="frozen"
-                  @click="startRename(d)"
-                >
-                  <VbIcon name="edit" size="sm" class="vb-dev__btnico" />
-                  {{ t('dev.giveName') }}
-                </el-button>
-                <el-dropdown trigger="click" :disabled="frozen" @command="(c: string) => onMenu(d, c)">
-                  <el-button size="small" text :aria-label="t('dev.more')" :loading="saving === d.mac">
-                    ⋯
+                <span class="vb-dev__cell--link" :class="{ 'vb-dev__muted': !d.online }">
+                  <VbIcon
+                    v-if="d.online"
+                    :name="linkIcon(d)"
+                    size="sm"
+                    :class="linkIcon(d) === 'wifi-weak' ? 'vb-dev__weak' : 'vb-dev__muted'"
+                  />
+                  {{ linkText(d) }}
+                </span>
+                <span class="vb-dev__cell--addr">
+                  <span v-if="ipv4(d) || ipv6(d)[0]" class="vb-mono">{{ ipv4(d) || ipv6(d)[0] }}</span>
+                  <span v-else class="vb-dev__muted">{{ t('dev.noAddress') }}</span>
+                  <span class="vb-mono vb-dev__muted vb-dev__small">{{ d.mac }}</span>
+                  <span v-if="d.reservedIp" class="vb-dev__muted vb-dev__small">{{ t('dev.pinned') }}</span>
+                </span>
+                <span v-if="inetCol" class="vb-dev__cell--inet">
+                  <span v-if="canBlock" class="vb-dev__cell--dev">
+                    <el-tag v-if="inet(d).tag" size="small" :type="inet(d).type || undefined">
+                      <VbIcon :name="d.internet === 'blocked' ? 'ban' : 'calendar'" size="sm" class="vb-dev__tagico" />{{ inet(d).tag }}
+                    </el-tag>
+                    <span
+                      v-if="inet(d).cap"
+                      :class="[
+                        { 'vb-dev__small': inet(d).tag },
+                        d.schedule && !clock?.synced ? 'vb-dev__weak' : 'vb-dev__muted',
+                      ]"
+                    >
+                      {{ inet(d).cap }}
+                    </span>
+                  </span>
+                  <span v-if="traffic" class="vb-dev__traffic vb-dev__muted vb-mono">{{ trafficLine(d) }}</span>
+                </span>
+                <span class="vb-dev__acts">
+                  <!-- One main action in a row: naming, where there is no name
+                       yet (artboard Dev-Main). The rest are in the menu. -->
+                  <el-button
+                    v-if="!d.name"
+                    size="small"
+                    :disabled="frozen"
+                    @click="startRename(d)"
+                  >
+                    <VbIcon name="edit" size="sm" class="vb-dev__btnico" />
+                    {{ t('dev.giveName') }}
                   </el-button>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item command="rename">
-                        <VbIcon name="edit" size="sm" class="vb-dev__btnico" />{{ d.name ? t('dev.rename') : t('dev.giveName') }}
-                      </el-dropdown-item>
-                      <el-dropdown-item v-if="d.new" command="know">
-                        <VbIcon name="check" size="sm" class="vb-dev__btnico" />{{ t('dev.know') }}
-                      </el-dropdown-item>
-                      <template v-if="canBlock">
-                        <el-dropdown-item
-                          v-if="d.internet === 'blocked'"
-                          command="inetOn"
-                          :disabled="busy"
-                          divided
-                        >
-                          <VbIcon name="globe" size="sm" class="vb-dev__btnico" />{{ t('dev.inetOn') }}
+                  <el-dropdown trigger="click" :disabled="frozen" @command="(c: string) => onMenu(d, c)">
+                    <el-button :data-menu="d.mac" size="small" text :aria-label="t('dev.more')" :loading="saving === d.mac">
+                      ⋯
+                    </el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="rename">
+                          <VbIcon name="edit" size="sm" class="vb-dev__btnico" />{{ d.name ? t('dev.rename') : t('dev.giveName') }}
                         </el-dropdown-item>
-                        <el-dropdown-item v-else command="inetOff" :disabled="busy" divided>
-                          <VbIcon name="ban" size="sm" class="vb-dev__btnico" />{{ t('dev.inetOff') }}
+                        <el-dropdown-item v-if="d.new" command="know">
+                          <VbIcon name="check" size="sm" class="vb-dev__btnico" />{{ t('dev.know') }}
                         </el-dropdown-item>
-                        <el-dropdown-item command="schedule" :disabled="busy">
-                          <VbIcon name="calendar" size="sm" class="vb-dev__btnico" />{{ d.schedule ? t('dev.scheduleEdit') : t('dev.schedule') }}
+                        <template v-if="canBlock">
+                          <el-dropdown-item
+                            v-if="d.internet === 'blocked'"
+                            command="inetOn"
+                            :disabled="busy"
+                            divided
+                          >
+                            <VbIcon name="globe" size="sm" class="vb-dev__btnico" />{{ t('dev.inetOn') }}
+                          </el-dropdown-item>
+                          <el-dropdown-item v-else command="inetOff" :disabled="busy" divided>
+                            <VbIcon name="ban" size="sm" class="vb-dev__btnico" />{{ t('dev.inetOff') }}
+                          </el-dropdown-item>
+                          <el-dropdown-item command="schedule" :disabled="busy">
+                            <VbIcon name="calendar" size="sm" class="vb-dev__btnico" />{{ d.schedule ? t('dev.scheduleEdit') : t('dev.schedule') }}
+                          </el-dropdown-item>
+                        </template>
+                        <el-dropdown-item v-if="d.reservedIp" command="unpin" :disabled="busy" :divided="!canBlock">
+                          <VbIcon name="node" size="sm" class="vb-dev__btnico" />{{ t('dev.unpin') }}
                         </el-dropdown-item>
-                      </template>
-                      <el-dropdown-item v-if="d.reservedIp" command="unpin" :disabled="busy" :divided="!canBlock">
-                        <VbIcon name="node" size="sm" class="vb-dev__btnico" />{{ t('dev.unpin') }}
-                      </el-dropdown-item>
-                      <el-dropdown-item v-else-if="ipv4(d)" command="pin" :disabled="busy" :divided="!canBlock">
-                        <VbIcon name="node" size="sm" class="vb-dev__btnico" />{{ t('dev.pin') }}
-                      </el-dropdown-item>
-                      <el-dropdown-item v-if="canWake && wakeable(d)" command="wake">
-                        <VbIcon name="out" size="sm" class="vb-dev__btnico" />{{ t('dev.wake') }}
-                      </el-dropdown-item>
-                      <el-dropdown-item v-else-if="canWake && wifiAsleep(d)" disabled>
-                        <VbIcon name="out" size="sm" class="vb-dev__btnico" />{{ t('dev.wakeWifi') }}
-                      </el-dropdown-item>
-                      <el-dropdown-item command="details" divided>
-                        <VbIcon name="info" size="sm" class="vb-dev__btnico" />{{ t('dev.details') }}
-                      </el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
-                <p v-if="rowError[d.mac]" class="vb-dev__err">{{ rowError[d.mac] }}</p>
-                <p v-if="rowNote[d.mac]" class="vb-dev__hint vb-dev__note">{{ rowNote[d.mac] }}</p>
-              </span>
-            </template>
+                        <el-dropdown-item v-else-if="ipv4(d)" command="pin" :disabled="busy" :divided="!canBlock">
+                          <VbIcon name="node" size="sm" class="vb-dev__btnico" />{{ t('dev.pin') }}
+                        </el-dropdown-item>
+                        <el-dropdown-item v-if="canWake && wakeable(d)" command="wake">
+                          <VbIcon name="out" size="sm" class="vb-dev__btnico" />{{ t('dev.wake') }}
+                        </el-dropdown-item>
+                        <el-dropdown-item v-else-if="canWake && wifiAsleep(d)" disabled>
+                          <VbIcon name="out" size="sm" class="vb-dev__btnico" />{{ t('dev.wakeWifi') }}
+                        </el-dropdown-item>
+                        <el-dropdown-item command="details" divided>
+                          <VbIcon name="info" size="sm" class="vb-dev__btnico" />{{ t('dev.details') }}
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                  <p v-if="rowError[d.mac]" class="vb-dev__err">{{ rowError[d.mac] }}</p>
+                  <p v-if="rowNote[d.mac]" class="vb-dev__hint vb-dev__note">{{ rowNote[d.mac] }}</p>
+                </span>
+              </template>
+            </div>
           </div>
-        </div>
 
-        <div v-if="shown.length > PAGE" class="vb-dev__pager">
-          <span class="vb-dev__hint">
-            {{
-              t('dev.page', {
-                from: (page - 1) * PAGE + 1,
-                to: Math.min(page * PAGE, shown.length),
-                total: shown.length,
-              })
-            }}
-          </span>
-          <el-pagination
-            v-model:current-page="page"
-            layout="prev, pager, next"
-            :page-size="PAGE"
-            :total="shown.length"
+          <div v-if="shown.length > PAGE" class="vb-dev__pager">
+            <span class="vb-dev__hint">
+              {{
+                t('dev.page', {
+                  from: (page - 1) * PAGE + 1,
+                  to: Math.min(page * PAGE, shown.length),
+                  total: shown.length,
+                })
+              }}
+            </span>
+            <el-pagination
+              v-model:current-page="page"
+              layout="prev, pager, next"
+              :page-size="PAGE"
+              :total="shown.length"
+            />
+          </div>
+          <p v-if="list" class="vb-dev__hint vb-dev__foot">
+            {{ t('dev.watching', { ago: fmtAgo(list.watchingSec) }) }}
+            <template v-if="trafficSince"> {{ trafficSince }}</template>
+          </p>
+          <el-alert
+            v-if="traffic?.partial"
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="t('dev.trafficPartial')"
+            class="vb-dev__partial"
           />
-        </div>
-        <p v-if="list" class="vb-dev__hint vb-dev__foot">
-          <template v-if="query.trim()">{{ t('dev.found', { n: shown.length, total: devices.length }) }}. </template>
-          {{ t('dev.watching', { ago: fmtAgo(list.watchingSec) }) }}
-          <template v-if="trafficSince"> {{ trafficSince }}</template>
-        </p>
-        <el-alert
-          v-if="traffic?.partial"
-          type="warning"
-          :closable="false"
-          show-icon
-          :title="t('dev.trafficPartial')"
-          class="vb-dev__partial"
-        />
         </el-card>
       </template>
     </template>
@@ -779,6 +813,7 @@ const remembered = (d: Device) => !!d.name || !d.new
       :title="detailed ? displayName(detailed) || t('dev.noName') : ''"
       width="min(560px, 94vw)"
       append-to-body
+      @closed="detailsClosed"
     >
       <template v-if="detailed">
         <p v-if="detailed.privateAddress || detailed.here" class="vb-dev__name vb-dev__who">
@@ -912,10 +947,15 @@ const remembered = (d: Device) => !!d.name || !d.new
          may slip out of the block, and "this is the device you are on". -->
     <el-dialog
       v-model="blockOpen"
-      :title="t('dev.blockTitle')"
       width="min(560px, 94vw)"
       append-to-body
+      @closed="overClosed"
     >
+      <template #header="{ titleId, titleClass }">
+        <span :id="titleId" role="heading" aria-level="2" :class="titleClass">
+          {{ t('dev.blockTitle') }}<span v-if="blocking" class="vb-sr">: {{ displayName(blocking) || blocking.mac }}</span>
+        </span>
+      </template>
       <template v-if="blocking">
         <p class="vb-dev__name vb-dev__who">
           <strong>{{ displayName(blocking) || blocking.mac }}</strong>
@@ -947,16 +987,16 @@ const remembered = (d: Device) => !!d.name || !d.new
         <p v-if="blockError" class="vb-dev__err">{{ blockError }}</p>
       </template>
       <template #footer>
-        <div class="vb-dev__schedfoot">
-        <el-button @click="blocking = null">{{ t('dev.cancel') }}</el-button>
-        <el-button
-          type="primary"
-          :loading="!!blocking && saving === blocking.mac"
-          :disabled="busy"
-          @click="confirmBlock"
-        >
-          <VbIcon name="ban" size="sm" class="vb-dev__btnico" />{{ t('dev.blockConfirm') }}
-        </el-button>
+        <div class="vb-dev__dlgfoot">
+          <el-button @click="blocking = null">{{ t('dev.cancel') }}</el-button>
+          <el-button
+            type="primary"
+            :loading="!!blocking && saving === blocking.mac"
+            :disabled="busy"
+            @click="confirmBlock"
+          >
+            <VbIcon name="ban" size="sm" class="vb-dev__btnico" />{{ t('dev.blockConfirm') }}
+          </el-button>
         </div>
       </template>
     </el-dialog>
@@ -965,10 +1005,15 @@ const remembered = (d: Device) => !!d.name || !d.new
          the router's clock beside it (D-89, D-98). -->
     <el-dialog
       v-model="schedOpen"
-      :title="t('dev.schedTitle')"
       width="min(560px, 94vw)"
       append-to-body
+      @closed="overClosed"
     >
+      <template #header="{ titleId, titleClass }">
+        <span :id="titleId" role="heading" aria-level="2" :class="titleClass">
+          {{ t('dev.schedTitle') }}<span v-if="scheduling" class="vb-sr">: {{ displayName(scheduling) || scheduling.mac }}</span>
+        </span>
+      </template>
       <template v-if="scheduling">
         <p class="vb-dev__name vb-dev__who">
           <strong>{{ displayName(scheduling) || scheduling.mac }}</strong>
@@ -994,6 +1039,7 @@ const remembered = (d: Device) => !!d.name || !d.new
         <div class="vb-dev__times">
           <el-time-select
             v-model="schedForm.from"
+            :aria-label="t('dev.schedFrom')"
             start="00:00"
             step="00:15"
             end="23:45"
@@ -1003,6 +1049,7 @@ const remembered = (d: Device) => !!d.name || !d.new
           <span class="vb-dev__muted">—</span>
           <el-time-select
             v-model="schedForm.to"
+            :aria-label="t('dev.schedTo')"
             start="00:00"
             step="00:15"
             end="23:45"
@@ -1045,7 +1092,7 @@ const remembered = (d: Device) => !!d.name || !d.new
         <p v-if="schedError" class="vb-dev__err">{{ schedError }}</p>
       </template>
       <template #footer>
-        <div class="vb-dev__schedfoot">
+        <div class="vb-dev__dlgfoot">
           <el-button
             v-if="scheduling?.schedule"
             :disabled="busy"
@@ -1165,6 +1212,10 @@ const remembered = (d: Device) => !!d.name || !d.new
 .vb-dev__card.vb-dev__card :deep(.el-card__body) {
   padding: 4px 0 0;
 }
+.vb-dev__found {
+  flex-basis: 100%;
+  margin: 0;
+}
 .vb-dev__foot {
   margin: 0;
   padding: 16px;
@@ -1283,14 +1334,14 @@ const remembered = (d: Device) => !!d.name || !d.new
 .vb-dev__time {
   width: 120px;
 }
-.vb-dev__schedfoot {
+.vb-dev__dlgfoot {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   justify-content: flex-end;
 }
-.vb-dev__schedfoot .el-button + .el-button {
+.vb-dev__dlgfoot .el-button + .el-button {
   margin-left: 0;
 }
 .vb-dev__grow {

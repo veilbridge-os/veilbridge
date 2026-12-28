@@ -398,7 +398,7 @@ async function checkPath() {
         show-icon
       >
         <p v-if="traffic">{{ words(traffic) }}</p>
-        <RouterLink to="/routes" class="vb-tile__inlink">{{ t('tiles.devicesDirectLink') }}</RouterLink>
+        <RouterLink to="/routes" class="vb-tile__inlink vb-textact">{{ t('tiles.devicesDirectLink') }}</RouterLink>
       </el-alert>
       <!-- Egress: one question, one answer, with the proof beside it. -->
       <el-card
@@ -482,7 +482,7 @@ async function checkPath() {
               {{ t('tiles.deviceSays') }} <code>{{ traffic.tech }}</code>
             </template>
             {{ ' ' }}
-            <RouterLink to="/routes" class="vb-tile__inlink">{{ t('tiles.devicesDirectLink') }}</RouterLink>
+            <RouterLink to="/routes" class="vb-tile__inlink vb-textact">{{ t('tiles.devicesDirectLink') }}</RouterLink>
           </el-alert>
 
           <!-- The fallback engine is a real limitation, so it is stated in the
@@ -867,6 +867,7 @@ async function checkPath() {
 }
 .vb-tile__inlink {
   color: inherit;
+  text-underline-offset: auto;
   white-space: nowrap;
 }
 .vb-tile__foot {

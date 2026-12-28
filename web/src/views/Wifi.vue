@@ -20,7 +20,6 @@
 // password changes like any network's, at once.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
 import { ApiError, api, type WiFiNetwork, type WiFiRadio, type WiFiStatus } from '@/api/client'
 import VbIcon from '@/components/VbIcon.vue'
 import { watchRollback } from '@/lib/applyNotice'
@@ -39,7 +38,6 @@ import {
 import { refreshStaged, useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
-const router = useRouter()
 const { applyState, staged, stale, lastUpdate } = useLive()
 
 const st = ref<WiFiStatus | null>(null)
@@ -572,10 +570,14 @@ function forgetGuestSecrets() {
       <el-alert
         v-if="dropped"
         type="info"
+        :closable="false"
         show-icon
         :title="t('wifi.dropped', { ssid: dropped.ssid, password: dropped.password })"
-        @close="dropped = null"
-      />
+      >
+        <button type="button" class="el-alert__close-btn" :aria-label="t('wifi.close')" @click="dropped = null">
+          <VbIcon name="close" size="sm" />
+        </button>
+      </el-alert>
 
       <!-- After a password change: who came back. Seen by whoever is not on
            that Wi-Fi (a cable, the internet side); the number is live. -->
@@ -638,9 +640,7 @@ function forgetGuestSecrets() {
               <div class="vb-facts__i">
                 <dt>{{ t('wifi.connected') }}</dt>
                 <dd>
-                  <el-link type="primary" class="vb-wifi__link" @click="router.push('/devices')">
-                    {{ t('wifi.devicesLink', { count: n.devices }) }}
-                  </el-link>
+                  <RouterLink to="/devices" class="vb-textact">{{ t('wifi.devicesLink', { count: n.devices }) }}</RouterLink>
                 </dd>
               </div>
             </dl>
@@ -651,6 +651,7 @@ function forgetGuestSecrets() {
               <el-button v-if="n.hasPassword" class="vb-wifi__qrbtn" @click="openQR(n)">
                 <VbIcon name="qr" size="sm" class="vb-wifi__btnico" />{{ t('wifi.qr') }}
               </el-button>
+              <small v-if="n.hasPassword" class="vb-wifi__qrnote">{{ t('wifi.qrHasPassword') }}</small>
             </div>
           </div>
           <div v-if="n.hasPassword" class="vb-wifi__qrside">
@@ -765,6 +766,7 @@ function forgetGuestSecrets() {
               <el-button @click="openQR(guestNet)">
                 <VbIcon name="print" size="sm" class="vb-wifi__btnico" />{{ t('wifi.guestQR') }}
               </el-button>
+              <small class="vb-wifi__qrnote">{{ t('wifi.qrHasPassword') }}</small>
               <el-button :disabled="busy" @click="openAccess(guestNet)">{{ t('wifi.guestChangePass') }}</el-button>
               <el-button :disabled="busy" @click="guestTurn(false)">{{ t('wifi.guestTurnOff') }}</el-button>
               <el-button :disabled="busy" @click="guestRemove">{{ t('wifi.guestRemove') }}</el-button>
@@ -775,6 +777,7 @@ function forgetGuestSecrets() {
               <VbIcon name="qr" />
               <span>{{ t('wifi.showQR') }}</span>
             </button>
+            <small>{{ t('wifi.qrHasPassword') }}</small>
           </div>
         </div>
         <el-alert v-if="guestActFail" type="error" :closable="false" :title="guestActFail" />
@@ -788,11 +791,12 @@ function forgetGuestSecrets() {
       <div class="vb-wifi__radios">
         <el-card v-for="r in radios" :key="r.id" shadow="never">
           <div class="vb-wifi__cardhead">
-            <el-switch :model-value="r.enabled" disabled />
-            <strong>{{ radioName(r) }}</strong>
-            <el-tag v-if="!narrow" size="small" :type="stateTag(r).type">{{ stateTag(r).word }}</el-tag>
-            <el-tag v-if="hereOn(r.id)" size="small">{{ t('wifi.youHere') }}</el-tag>
-            <span class="vb-wifi__spacer" />
+            <span class="vb-wifi__radio">
+              <el-switch :model-value="r.enabled" disabled :aria-label="radioName(r)" />
+              <strong>{{ radioName(r) }}</strong>
+              <el-tag v-if="!narrow" size="small" :type="stateTag(r).type">{{ stateTag(r).word }}</el-tag>
+              <el-tag v-if="hereOn(r.id)" size="small">{{ t('wifi.youHere') }}</el-tag>
+            </span>
             <el-button v-if="!narrow" size="small" :disabled="busy" @click="openRadio(r)">
               <VbIcon name="edit" size="sm" class="vb-wifi__btnico" />{{ t('wifi.edit') }}
             </el-button>
@@ -856,7 +860,7 @@ function forgetGuestSecrets() {
         <VbIcon name="globe" size="sm" />
         <span>
           {{ t('wifi.countryIs') }} <strong>{{ countryName(country, locale) }}</strong> — {{ t('wifi.countryWhy') }}
-          <el-link type="primary" class="vb-wifi__link" :disabled="busy" @click="openCountry">{{ t('wifi.edit') }}</el-link>
+          <button type="button" class="vb-textact" :disabled="busy" @click="openCountry">{{ t('wifi.edit') }}</button>
         </span>
       </p>
     </template>
@@ -995,7 +999,7 @@ function forgetGuestSecrets() {
     >
       <el-form v-if="radioEdit.r" label-position="top" @submit.prevent>
         <el-form-item>
-          <el-switch v-model="radioEdit.enabled" :active-text="t('wifi.bandOn')" />
+          <el-switch v-model="radioEdit.enabled" :active-text="t('wifi.bandOn')" :aria-label="t('wifi.bandOn')" />
         </el-form-item>
         <template v-if="radioEdit.enabled">
           <el-form-item :label="t('wifi.channel')" :error="radioErr.channel">
@@ -1115,6 +1119,7 @@ function forgetGuestSecrets() {
 .vb-wifi__head,
 .vb-wifi__cardhead,
 .vb-wifi__acts,
+.vb-wifi__radio,
 .vb-wifi__row,
 .vb-wifi__pass {
   display: flex;
@@ -1131,6 +1136,10 @@ function forgetGuestSecrets() {
 }
 .vb-wifi__cardhead {
   margin-bottom: 12px;
+}
+/* The tags wrap beside the button, not push it to a line of its own. */
+.vb-wifi__radio {
+  flex: 1 1 0;
 }
 .vb-wifi strong {
   font-weight: 600;
@@ -1166,13 +1175,6 @@ function forgetGuestSecrets() {
 .vb-wifi__pass .el-button + .el-button {
   margin-left: 0;
 }
-.vb-wifi__link.vb-wifi__link {
-  color: var(--vb-accent-ink);
-  font-size: inherit;
-  font-weight: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .vb-wifi__qrside {
   display: flex;
   flex-direction: column;
@@ -1197,8 +1199,12 @@ function forgetGuestSecrets() {
   font-size: 14px;
   cursor: pointer;
 }
-.vb-wifi__qrbtn {
+.vb-wifi__qrbtn,
+.vb-wifi__qrnote {
   display: none;
+}
+.vb-wifi__qrnote {
+  color: var(--vb-muted);
 }
 .vb-wifi__section {
   display: flex;
@@ -1333,7 +1339,6 @@ function forgetGuestSecrets() {
 }
 .vb-wifi__chan.vb-wifi__chan {
   height: auto;
-  min-height: 36px;
   padding-block: 8px;
   line-height: 20px;
   white-space: normal;
@@ -1370,6 +1375,11 @@ function forgetGuestSecrets() {
 .vb-wifi__sheet + .el-alert {
   margin-top: 12px;
 }
+@media (width <= 900px) {
+  .vb-wifi__chan.vb-wifi__chan {
+    padding-block: 12px;
+  }
+}
 /* The room is the screen's, not the window's: the menu beside it takes its
    share. Without room for the square the code opens from a button. */
 @container (width < 760px) {
@@ -1381,6 +1391,9 @@ function forgetGuestSecrets() {
   }
   .vb-wifi__qrbtn {
     display: inline-flex;
+  }
+  .vb-wifi__qrnote {
+    display: block;
   }
 }
 /* A phone (artboard Wifi-360). */
@@ -1402,11 +1415,17 @@ function forgetGuestSecrets() {
   body.vb-printing-qr .vb-wifi-print * {
     visibility: visible;
   }
+  /* Black on white in the dark theme too: a browser drops backgrounds. */
   body.vb-printing-qr .vb-wifi-print {
+    --vb-muted: #5e5e56;
+
     position: fixed;
     inset: 0;
     justify-content: center;
     align-items: center;
+    background: #fff;
+    color: #000;
+    text-align: center;
   }
   body.vb-printing-qr .vb-wifi-print .vb-wifi__sheet {
     padding: 0;

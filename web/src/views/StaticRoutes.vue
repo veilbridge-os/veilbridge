@@ -10,7 +10,7 @@
 //
 // Every change is dangerous (D-69): nothing applies from this screen, it only
 // drafts, and the apply bar runs the draft under the confirmation window.
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ApiError,
@@ -19,6 +19,7 @@ import {
   type RoutesStatus,
   type StaticRoute,
 } from '@/api/client'
+import VbFailed from '@/components/VbFailed.vue'
 import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { rendered } from '@/lib/draftReview'
@@ -267,6 +268,13 @@ function openDialog(r?: StaticRoute) {
   open.value = true
 }
 
+/** The button is gone once pressed: the focus goes to what it opened. */
+async function openAdvanced() {
+  advanced.value = true
+  await nextTick()
+  document.querySelector<HTMLElement>('.vb-rt__metric input')?.focus()
+}
+
 async function save() {
   saving.value = true
   errors.value = {}
@@ -349,12 +357,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
       </div>
     </el-card>
 
-    <el-card v-else-if="!st" shadow="never">
-      <div class="vb-empty">
-        <VbIcon name="alert" size="xl" />
-        <p>{{ loadError || t('shell.offline') }}</p>
-      </div>
-    </el-card>
+    <VbFailed v-else-if="!st" :title="t('rt.readError')" :said="loadError" @retry="load" />
 
     <template v-else>
       <el-alert v-if="busy" type="warning" :closable="false" show-icon :title="t('rt.busyTitle')" :description="t('rt.busyHint')">
@@ -407,7 +410,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
                 :model-value="r.enabled"
                 :disabled="busy"
                 :loading="working === `r:${r.id}`"
-                :aria-label="t('rt.on')"
+                :aria-label="`${t('rt.on')}: ${r.name || r.target}`"
                 @change="toggle(r)"
               />
             </span>
@@ -513,10 +516,10 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
             />
           </el-select>
         </VbField>
-        <el-button v-if="!advanced" size="small" class="vb-rt__more" @click="advanced = true">
+        <el-button v-if="!advanced" size="small" class="vb-rt__more" @click="openAdvanced">
           {{ t('rt.advanced') }}<VbIcon name="more" size="sm" class="vb-rt__after" />
         </el-button>
-        <VbField v-else :label="t('rt.metric')" :error="errors.metric">
+        <VbField v-else class="vb-rt__metric" :label="t('rt.metric')" :error="errors.metric">
           <el-input-number v-model="form.metric" :min="0" :max="65535" controls-position="right" />
           <div class="vb-rt__hint">{{ t('rt.metricHint') }}</div>
         </VbField>
@@ -524,7 +527,7 @@ const discard = (event: MouseEvent) => run('discard', () => submitDraft(rendered
           <el-input v-model="form.name" />
         </VbField>
         <VbField>
-          <el-switch v-model="form.enabled" :active-text="t('rt.on')" />
+          <el-switch v-model="form.enabled" :active-text="t('rt.on')" :aria-label="t('rt.on')" />
         </VbField>
       </el-form>
       <el-alert v-if="formError" type="error" :closable="false" show-icon :title="t('rt.refused')" :description="formError" />

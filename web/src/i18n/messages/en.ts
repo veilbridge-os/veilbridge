@@ -797,7 +797,15 @@ const en = {
     dropped:
       'The connection to the router dropped — that is expected: the password has most likely been changed already. Join “{ssid}” with the password {password} and open the panel again.',
   },
+  // A screen that could not be read.
+  failed: {
+    retry: 'Try again',
+    details: 'Details',
+    deviceSaid: 'the device said: {detail}',
+  },
   lan: {
+    readError:
+      'The local network could not be read: the router answered with an error. The other sections work.',
     title: 'Local network',
     handingOut: 'handing out addresses',
     handoutOff: 'not handing out addresses',
@@ -954,6 +962,8 @@ const en = {
     schedTitle: 'Internet schedule',
     schedDays: 'Internet off on',
     schedFromTo: 'From — to',
+    schedFrom: 'From',
+    schedTo: 'Until',
     schedNextMorning: 'until {to} the next morning',
     schedClockOk: 'Router time: {now}, time zone {tz}. The clock is checked against the internet.',
     schedClockNo: "The router's clock is not checked against the internet yet.",
@@ -1051,6 +1061,8 @@ const en = {
     page: 'Showing {from}–{to} of {total}',
   },
   rt: {
+    readError:
+      'The routes could not be read: the router answered with an error. The other sections work.',
     title: 'Static routes',
     intro:
       'Needed when another network sits behind another router on your network — a second router, a VPN box to work, a lab. The router finds everything else by itself.',
@@ -1140,6 +1152,8 @@ const en = {
     },
   },
   fw: {
+    readError:
+      'The rules could not be read: the router answered with an error. The other sections work.',
     title: 'Firewall',
     openNone: 'Nothing is open from the internet',
     openNoneHint:
