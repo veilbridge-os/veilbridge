@@ -108,8 +108,18 @@ func (e *kernelEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error 
 		dev.Close()
 		return err
 	}
+	link, err := net.InterfaceByName(e.name)
+	if err != nil {
+		dev.Close()
+		return err
+	}
+	if err := ProtectLocal(ctx, e.name, link.Index); err != nil {
+		dev.Close()
+		return err
+	}
 	if err := e.configureLink(cfg); err != nil {
 		dev.Close()
+		_ = ClearLocal(e.name)
 		return fmt.Errorf("amneziawg: configure link: %w", err)
 	}
 
@@ -148,7 +158,7 @@ func (e *kernelEngine) Down() error {
 	e.dev = nil
 	e.traffic = nil
 
-	return nil
+	return ClearLocal(e.name)
 }
 
 func (e *kernelEngine) DataConfirmed() bool {

@@ -127,6 +127,13 @@ func privateDir() bool {
 
 // CleanupModules is also called by the uninstall hook with the daemon stopped.
 func CleanupModules() error {
+	if err := removeModules(); err != nil {
+		return err
+	}
+	return errors.Join(amneziawg.ClearLocal("awg0"), amneziawg.ClearLocal("vbawg1"))
+}
+
+func removeModules() error {
 	if !privateDir() {
 		return nil
 	}
@@ -208,7 +215,10 @@ func (e *moduleEngine) Down() error {
 	if e.temp == "" {
 		return nil
 	}
-	return e.remove()
+	if err := e.remove(); err != nil {
+		return err
+	}
+	return amneziawg.ClearLocal(e.name)
 }
 func (e *moduleEngine) Up(c vpn.NodeConfig) error { return e.UpContext(context.Background(), c) }
 
@@ -323,7 +333,13 @@ func (e *moduleEngine) UpContext(ctx context.Context, c vpn.NodeConfig) error {
 		return errModule
 	}
 	e.monitor = fd
+	if !e.marked(e.name) {
+		return errModule
+	}
 	idx, _ := strconv.Atoi(e.index)
+	if err = amneziawg.ProtectLocal(ctx, e.name, idx); err != nil {
+		return err
+	}
 	if unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: binary.NativeEndian.Uint16([]byte{0, unix.ETH_P_ALL}), Ifindex: idx}) != nil {
 		return errModule
 	}

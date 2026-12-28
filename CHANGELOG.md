@@ -242,6 +242,11 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- **A late packet from the tunnel is no longer answered through the
+  provider.** While the profile was being switched, the router could answer a
+  delayed packet from the old tunnel with an error sent over the ordinary
+  connection, and such an error quotes the start of that packet. The router
+  now drops these answers.
 - **The tunnel no longer uses up the memory of a 256 MB router** (#69). Under
   an ordinary load from one phone the panel could grow to about 145 MB, and
   the system stopped it. On routers with 192-256 MB it now limits its own
