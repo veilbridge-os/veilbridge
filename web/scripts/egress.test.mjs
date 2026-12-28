@@ -284,3 +284,11 @@ test('tunnel: silence is counted from three minutes', () => {
     tunnelState({ ...base, egressCheck: 'failed', nodes: [node({ ...running, handshakeAgeSec: age })] })
   assert.deepEqual([at(0), at(180), at(181)], ['blind', 'blind', 'silent'])
 })
+
+test('confirmed emergency protection overrides tunnel success and pending edits', () => {
+  const damaged = status({ protection: true, unapplied: true, applyError: 'routing-protection-active', rules: [whole()] })
+  assert.deepEqual(devicesSaid(damaged, 'up'), { type: 'error', key: 'tiles.devicesProtected' })
+  const unverified = status({ error: 'verification failed', rules: [whole()] })
+  assert.equal(devicesSaid(unverified, 'up').key, 'tiles.devicesBroken')
+  assert.equal(devicesSaid(status({ rules: [whole()] }), 'up').type, 'success')
+})

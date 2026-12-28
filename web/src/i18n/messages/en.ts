@@ -168,6 +168,8 @@ const en = {
     devicesAlsoNets: 'The networks of the connection itself ({nets}) go into it without rules.',
     devicesSilent:
       'The server does not answer: the traffic the router sends into the connection gets nowhere.',
+    devicesProtected:
+      'The router could not restore the applied rules. Open Rules, review the list and apply it again. An empty list allows direct internet access.',
     devicesUnapplied:
       'Changes of the rules are not applied yet. What works now is on the Rules screen.',
     devicesUnknown: 'Could not find out whether the routing rules work.',

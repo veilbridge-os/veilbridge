@@ -207,6 +207,7 @@ function works(r: RuleStatus): boolean {
  * traffic, and leave its arrival to the tunnel's own state. */
 export function devicesSaid(st: RulesStatus | null, tunnel: TunnelState): Said {
   if (!st) return { type: 'warning', key: 'tiles.devicesUnknown' }
+  if (st.protection) return { type: 'error', key: 'tiles.devicesProtected' }
   const all = (st.rules ?? []).filter((r) => r.kind === 'subnet')
   const through = all.filter((r) => r.target === 'tunnel')
   // The networks of the connection itself are open to the devices without any

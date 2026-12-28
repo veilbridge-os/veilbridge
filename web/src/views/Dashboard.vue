@@ -155,8 +155,9 @@ const exit = computed(() =>
 )
 /** Without nodes the first thing to do is to add one: the rules are mentioned
  * only when there are some. */
+const protection = computed(() => !!rules.value?.protection)
 const traffic = computed(() => {
-  if (!rulesLoaded.value || tunnel.value === 'loading') return null
+  if (!rulesLoaded.value || (!protection.value && tunnel.value === 'loading')) return null
   const said = devicesSaid(rules.value, tunnel.value)
   return tunnel.value === 'none' && said.key === 'tiles.devicesDirect' ? null : said
 })
@@ -341,10 +342,10 @@ async function checkPath() {
   <div class="vb-dash">
     <div class="vb-dash__head">
       <h1>{{ t('shell.dashboard') }}</h1>
-      <el-tag v-if="!loading && tunnelMark" :type="tunnelMark.type">
+      <el-tag v-if="rulesLoaded && !protection && !loading && tunnelMark" disable-transitions :type="tunnelMark.type">
         <VbIcon :name="tunnelMark.icon" size="sm" />{{ tunnelMark.word }}
       </el-tag>
-      <el-button type="primary" :loading="probing" class="vb-dash__probe" @click="checkPath">
+      <el-button v-if="!protection" type="primary" :loading="probing" class="vb-dash__probe" @click="checkPath">
         <VbIcon v-if="!probing" name="target" size="sm" class="vb-dash__btnico" />
         {{ probing ? t('tiles.checking') : t('tiles.checkPath') }}
       </el-button>
@@ -354,7 +355,7 @@ async function checkPath() {
          interface), not the path of the local network's traffic — so its
          verdict is said about the tunnel and nothing more (#49, D-79/D-83). -->
     <el-alert
-      v-if="probe"
+      v-if="!protection && probe"
       class="vb-dash__result"
       :type="probeVerdict.type"
       :title="t(probeVerdict.key)"
@@ -368,7 +369,7 @@ async function checkPath() {
       </p>
     </el-alert>
     <el-alert
-      v-else-if="probeError"
+      v-else-if="!protection && probeError"
       class="vb-dash__result"
       type="error"
       :title="t('tiles.probeFailed')"
@@ -388,8 +389,20 @@ async function checkPath() {
     </div>
 
     <div v-else class="vb-grid" :class="{ 'is-stale': stale }">
+      <el-alert
+        v-if="protection"
+        class="vb-tile--wide"
+        type="error"
+        :closable="false"
+        :title="t('routes.protectionTitle')"
+        show-icon
+      >
+        <p v-if="traffic">{{ words(traffic) }}</p>
+        <RouterLink to="/routes" class="vb-tile__inlink">{{ t('tiles.devicesDirectLink') }}</RouterLink>
+      </el-alert>
       <!-- Egress: one question, one answer, with the proof beside it. -->
       <el-card
+        v-else
         class="vb-tile vb-tile--wide"
         :class="{
           'is-danger': tunnel === 'past',
@@ -637,7 +650,7 @@ async function checkPath() {
             <!-- The router remembers handshakes of the running node only: about the
                  others there is nothing to say. -->
             <span class="vb-nodes__hs">{{ rowHandshake(row) }}</span>
-            <el-tag :type="row.status?.active && !stale ? 'success' : 'info'" class="vb-nodes__tag">
+            <el-tag :type="row.status?.active && !stale && !protection ? 'success' : 'info'" class="vb-nodes__tag">
               {{ row.status?.active ? t('tiles.active') : t('tiles.standby') }}
             </el-tag>
           </li>
