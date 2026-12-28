@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -146,8 +147,11 @@ type RuleStatus struct {
 
 // RulesStatus is the rules screen in one answer.
 type RulesStatus struct {
-	Connection RulesConnection `json:"connection"`
-	Rules      []RuleStatus    `json:"rules"`
+	AppliedEmpty bool            `json:"appliedEmpty,omitempty"`
+	Offloading   bool            `json:"offloading,omitempty"`
+	Protection   bool            `json:"protection,omitempty"`
+	Connection   RulesConnection `json:"connection"`
+	Rules        []RuleStatus    `json:"rules"`
 	// Refusal is set when the device cannot route into the connection at
 	// all; the screen says it once, above the list.
 	Refusal string `json:"refusal,omitempty"`
@@ -546,3 +550,6 @@ type RouteProbe struct {
 	// Detail is the device's own words for what it saw.
 	Detail string `json:"detail,omitempty"`
 }
+
+// ErrFlowOffloading leaves the draft saved and the live policy unchanged.
+var ErrFlowOffloading = errors.New("flow-offloading")

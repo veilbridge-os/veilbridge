@@ -1,0 +1,5 @@
+#!/bin/sh
+# After S10boot loads the modules, before S11sysctl enables forwarding.
+[ "$1" = boot ] || exit 0
+/usr/bin/veilbridged -boot-routing || logger -t veilbridge 'Check routing protection on the Rules page'
+exit 0

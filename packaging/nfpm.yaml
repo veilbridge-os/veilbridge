@@ -41,6 +41,10 @@ depends:
   - nftables
 
 contents:
+  - src: packaging/openwrt/etc/rc.d/S10veilbridge-boot
+    dst: /etc/rc.d/S10veilbridge-boot
+    file_info:
+      mode: 0755
   # expand: true is required — nfpm substitutes env vars inside `contents`
   # only for entries that ask for it (see expandEnvVarsContents in nfpm.go).
   # Without it the source path stays the literal string "${VB_ARCH}".

@@ -36,6 +36,7 @@ const TunnelMark = "0x40000000"
 // rule set is passed in so callers (adapters) own persistence. Where marked
 // traffic goes is the OS adapter's business (its own routing table, #47).
 type Generator struct {
+	Emergency bool
 	// Ingress names the interfaces of the local network. Only traffic that
 	// enters through one of them is marked: a reply coming back out of the
 	// tunnel, a port forwarded from the uplink or a guest's traffic would
@@ -96,6 +97,29 @@ func (g Generator) Render(rules []core.RouteRule) (string, error) {
 		fmt.Fprintf(&b, "    ip6 daddr @tunnel6 meta mark set meta mark | %s\n", TunnelMark)
 	}
 	fmt.Fprintf(&b, "  }\n")
+	// The same nft transaction replaces marking and the independent forward
+	// hook. Neither fw4 nor a stopped daemon owns this table.
+	if g.Emergency || len(tunnelV4)+len(tunnelV6) > 0 {
+		fmt.Fprintf(&b, "  chain protect {\n    type filter hook forward priority -5; policy accept;\n    iifname != { %s } return\n    ct direction reply return\n", ingress)
+		if g.Emergency {
+			b.WriteString("    counter drop\n")
+		} else {
+			if len(directV4) > 0 {
+				b.WriteString("    ip daddr @direct4 return\n")
+			}
+			if len(directV6) > 0 {
+				b.WriteString("    ip6 daddr @direct6 return\n")
+			}
+			fmt.Fprintf(&b, "    oifname { \"awg0\", \"vbawg1\" } meta mark & %s != 0 return\n", TunnelMark)
+			if len(tunnelV4) > 0 {
+				b.WriteString("    ip daddr @tunnel4 counter drop\n")
+			}
+			if len(tunnelV6) > 0 {
+				b.WriteString("    ip6 daddr @tunnel6 counter drop\n")
+			}
+		}
+		b.WriteString("  }\n")
+	}
 	fmt.Fprintf(&b, "}\n")
 
 	// Domain rules are recorded as comments in v0.1 (no DNS-set population yet).
@@ -136,7 +160,7 @@ func classify(rules []core.RouteRule) (t4, t6, d4, d6 []string, domains []domain
 				pd6 = append(pd6, p)
 			}
 		case core.RuleDomain:
-			if strings.TrimSpace(r.Value) == "" {
+			if strings.TrimSpace(r.Value) == "" || strings.ContainsAny(r.Value+string(r.Target), "\r\n\x00") {
 				return nil, nil, nil, nil, nil, fmt.Errorf("routing: empty domain value")
 			}
 			domains = append(domains, domainRule{Value: r.Value, Target: r.Target})
@@ -179,6 +203,13 @@ func writeSet(b *strings.Builder, name, typ string, elems []string) {
 	fmt.Fprintf(b, " }\n")
 }
 
+// ValidInterface excludes nft wildcard names and characters that cannot
+// appear in a Linux network device name or a quoted selector.
+func ValidInterface(n string) bool {
+	return n != "" && n != "." && n != ".." && len(n) <= 15 &&
+		!strings.ContainsAny(n, "\\\"/*:;{}") && strings.IndexFunc(n, func(r rune) bool { return r <= 32 || r == 127 || r == '\uFFFD' }) < 0
+}
+
 // quoteIfaces renders interface names for an nft set. Names come from the
 // router's own configuration; anything outside what a Linux interface name
 // can hold is refused rather than written into the script.
@@ -188,7 +219,7 @@ func quoteIfaces(names []string) (string, error) {
 	}
 	q := make([]string, 0, len(names))
 	for _, n := range names {
-		if n == "" || len(n) > 15 || strings.ContainsAny(n, "\"\\ \t\n;{}") {
+		if !ValidInterface(n) {
 			return "", fmt.Errorf("routing: bad interface name %q", n)
 		}
 		q = append(q, `"`+n+`"`)

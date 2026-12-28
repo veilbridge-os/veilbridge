@@ -3,8 +3,10 @@ package routing
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os/exec"
+	"strings"
 
 	"github.com/veilbridge-os/veilbridge/internal/core"
 )
@@ -17,12 +19,46 @@ func (g Generator) Apply(ctx context.Context, rules []core.RouteRule) error {
 	if err != nil {
 		return err
 	}
+	// Read back this generation, not just a chain left by a previous load.
+	tag := generation(script)
+	tagged := strings.ReplaceAll(script, "    ct direction reply return\n", "    ct direction reply return comment \""+tag+"\"\n")
 	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
-	cmd.Stdin = bytes.NewBufferString(script)
+	cmd.Stdin = bytes.NewBufferString(tagged)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("routing: nft apply failed: %w: %s", err, stderr.String())
+	}
+	out, err := exec.CommandContext(ctx, "nft", "-t", "list", "table", "inet", TableName).Output()
+	if err != nil {
+		return fmt.Errorf("routing: read policy: %w", err)
+	}
+	return verify(script, out)
+}
+
+func generation(script string) string {
+	digest := sha256.Sum256([]byte(script))
+	return fmt.Sprintf("vb-%x", digest[:12])
+}
+
+// Verify compares the durable generation with the comments on both hooks.
+func (g Generator) Verify(rules []core.RouteRule, out []byte) error {
+	script, e := g.Render(rules)
+	if e != nil {
+		return e
+	}
+	return verify(script, out)
+}
+
+func verify(script string, out []byte) error {
+	tag := generation(script)
+	want := 1
+	if strings.Contains(script, "\n  chain protect {") {
+		want = 2
+	}
+	if bytes.Count(out, []byte(tag)) != want || !bytes.Contains(out, []byte("hook prerouting")) || (want == 1 && bytes.Contains(out, []byte("hook forward"))) ||
+		(want == 2 && (!bytes.Contains(out, []byte("hook forward")) || !bytes.Contains(out, []byte("drop")))) {
+		return fmt.Errorf("routing: could not verify the installed policy")
 	}
 	return nil
 }

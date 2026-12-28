@@ -2,11 +2,10 @@ package openwrt
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +38,7 @@ type routingManager struct {
 	// verify checks on the device that the tunnel's routing is in place
 	// now; marking that the marking table is loaded.
 	verify  func() error
-	marking func() error
+	marking func(appliedState, bool) error
 	// refusal is why rules through the connection cannot work at all with
 	// this engine, or nil.
 	refusal func() error
@@ -57,12 +56,10 @@ type routingManager struct {
 	// ingress are the interfaces the applied set marks traffic from: where
 	// the path checks ask the kernel about a device's packet arriving.
 	ingress []string
-	// statePath keeps the applied set and its ingress where the marking
-	// table lives as long: in memory (tmpfs), gone at a reboot like the
-	// table. A restarted panel reads it back while the table is still
-	// loaded and marking, instead of reporting nothing applied. Empty in
-	// tests that do not keep it.
+	offload func() (bool, error)
+	// Legacy tmpfs snapshot. Empty disables persistence in isolated unit tests.
 	statePath string
+	disk      storage
 	// load gives the device a rendered set (nft); tests replace it.
 	load func(ctx context.Context, g routing.Generator, rules []core.RouteRule) error
 }
@@ -71,15 +68,11 @@ func newRoutingManager(store *config.Store) *routingManager {
 	return &routingManager{store: store, retry: 30 * time.Second}
 }
 
-// applyUntilDone repeats Apply until it succeeds. At start, a failed attempt
-// (the interfaces not up yet, nft busy) would otherwise leave the saved rules
-// unmarked for good, and the traffic they send to the tunnel leaving by the
-// uplink once the tunnel is up (#47). Applying is idempotent, so a person's
-// own apply in between does no harm.
+// Retries always read the latest committed generation, never a draft.
 func (m *routingManager) applyUntilDone() {
 	attempt := m.attempt
 	if attempt == nil {
-		attempt = m.Apply
+		attempt = m.restore
 	}
 	for {
 		err := attempt()
@@ -128,118 +121,144 @@ func (m *routingManager) SetRules(rules []core.RouteRule) error {
 	return m.store.Save(doc)
 }
 
-func (m *routingManager) Apply() error {
+func (m *routingManager) Apply() error   { return m.install(false) }
+func (m *routingManager) restore() error { return m.install(true) }
+func (m *routingManager) install(restore bool) (err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rules, ingress, err := m.applyLocked()
-	if err == nil {
-		m.applied = append([]core.RouteRule{}, rules...)
-		m.ingress = ingress
-		m.saveApplied()
+	defer func() { m.lastErr = err }()
+	unlock, e := m.writer()
+	if e != nil {
+		return e
 	}
-	m.lastErr = err
-	return err
-}
-
-func (m *routingManager) applyLocked() ([]core.RouteRule, []string, error) {
-	doc, err := m.store.Load()
-	if err != nil {
-		return nil, nil, err
+	defer unlock()
+	var rules []core.RouteRule
+	if restore && m.statePath != "" {
+		st, readErr := m.readSnapshot()
+		if readErr != nil {
+			return m.recoverGuard(readErr)
+		}
+		if st.Rules != nil {
+			if e := m.repairMarker(st); e != nil {
+				return e
+			}
+		}
+		rules = st.Rules
+	}
+	if rules == nil {
+		doc, e := m.store.Load()
+		if e != nil {
+			return e
+		}
+		rules = append([]core.RouteRule{}, doc.Routes...)
+	}
+	if !restore && m.offload != nil {
+		before, _, err := m.current()
+		if err != nil {
+			before = appliedState{}
+		}
+		if addsTunnel(before.Rules, rules) {
+			enabled, err := m.offload()
+			if err != nil {
+				return fmt.Errorf("check flow offloading: %w", err)
+			}
+			if enabled {
+				return core.ErrFlowOffloading
+			}
+		}
 	}
 	if m.ensure != nil {
-		if err := m.ensure(); err != nil {
-			return nil, nil, fmt.Errorf("openwrt: the tunnel's routing rules are not in place, so nothing is marked: %w", err)
+		if e := m.ensure(); e != nil {
+			return fmt.Errorf("openwrt: the tunnel's routing rules are not in place, so nothing is marked: %w", e)
 		}
 	}
-	g, err := m.gen(false)
-	if err != nil {
-		return nil, nil, err
+	g, e := m.gen(false)
+	if e != nil {
+		return e
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	load := m.load
-	if load == nil {
-		load = func(ctx context.Context, g routing.Generator, rules []core.RouteRule) error {
-			return g.Apply(ctx, rules)
-		}
+	st := appliedState{Rules: rules, Ingress: g.Ingress}
+	if e = m.publish(st); e != nil {
+		return e
 	}
-	return doc.Routes, g.Ingress, load(ctx, g, doc.Routes)
+	m.applied, m.ingress = rules, g.Ingress
+	return nil
 }
 
-// appliedStatePath is where the applied set is kept between runs of the
-// panel: /tmp is in memory on OpenWrt, cleared by a reboot with the table.
 var appliedStatePath = "/tmp/veilbridge-routing.json"
 
-// appliedState is what statePath holds.
 type appliedState struct {
 	Rules   []core.RouteRule `json:"rules"`
 	Ingress []string         `json:"ingress"`
 }
 
-func (m *routingManager) saveApplied() {
-	if m.statePath == "" {
-		return
-	}
-	// Written aside and renamed: a panel stopped halfway leaves the old
-	// file whole, never a cut one.
-	b, err := json.Marshal(appliedState{Rules: m.applied, Ingress: m.ingress})
-	tmp := m.statePath + ".new"
-	if err == nil {
-		err = os.WriteFile(tmp, b, 0o600)
-	}
-	if err == nil {
-		err = os.Rename(tmp, m.statePath)
-	}
-	if err != nil {
-		log.Printf("routing: could not keep the applied rules for a restart: %v", err)
-	}
+func (m *routingManager) path() string {
+	return filepath.Join(filepath.Dir(m.store.Path()), "routing.json")
 }
-
-// loadApplied takes back the set a previous run of the panel applied, if
-// its marking table is still loaded: that set marks the devices' traffic
-// until the next apply succeeds.
 func (m *routingManager) loadApplied() {
 	if m.statePath == "" {
 		return
 	}
-	b, err := os.ReadFile(m.statePath)
-	if err != nil {
+	st, e := m.readSnapshot()
+	if e != nil || st.Rules == nil || m.marking != nil && m.marking(st, false) != nil {
 		return
 	}
-	var st appliedState
-	if json.Unmarshal(b, &st) != nil || st.Rules == nil {
-		return
-	}
-	if m.marking != nil && m.marking() != nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.applied == nil {
-		m.applied, m.ingress = st.Rules, st.Ingress
-	}
+	m.applied, m.ingress = st.Rules, st.Ingress
 }
 
 // nftTableInPlace checks that the marking table is loaded: something else
 // (a full ruleset flush) may have removed it since the last apply. Terse
 // (-t): the sets' elements are not printed, and the screen asks often.
-func nftTableInPlace(run commandRunner) error {
+func nftTableInPlace(run commandRunner) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := run(ctx, nftProgram, "-t", "list", "table", "inet", routing.TableName); err != nil {
-		return fmt.Errorf("the marking table is not loaded: %w", err)
+	b, err := run(ctx, nftProgram, "-t", "list", "table", "inet", routing.TableName)
+	if err != nil {
+		return nil, fmt.Errorf("the marking table is not loaded: %w", err)
 	}
-	return nil
+	return b, nil
 }
 
-// inPlace reports the rule set in place on the device now, as the status
-// needs it.
-func (m *routingManager) inPlace() core.RoutingState {
-	m.mu.Lock()
-	applied, lastErr := m.applied, m.lastErr
-	m.mu.Unlock()
+// current is called under mu. A console release can replace the policy
+// without restarting this instance. Never infer live marks from the draft.
+func (m *routingManager) current() (appliedState, bool, error) {
+	st := appliedState{Rules: m.applied, Ingress: m.ingress}
+	emergency := false
+	if m.statePath != "" {
+		var err error
+		st, err = m.readSnapshot()
+		if err != nil {
+			names, e := m.marker()
+			if e != nil || len(names) == 0 {
+				return appliedState{}, false, err
+			}
+			st = appliedState{Ingress: names}
+			emergency = true
+		}
+	}
+	if m.marking != nil && (st.Rules != nil || emergency) {
+		if err := m.marking(st, emergency); err != nil {
+			return st, false, err
+		}
+	}
+	return st, emergency, nil
+}
 
+func (m *routingManager) inPlace() (core.RoutingState, []string, bool) {
+	m.mu.Lock()
+	st, emergency, check := m.current()
+	lastErr := m.lastErr
+	if !emergency && errors.Is(lastErr, errGuardActive) {
+		lastErr = nil
+	}
+	m.mu.Unlock()
+	applied := st.Rules
+	if check != nil && m.statePath != "" {
+		applied = nil
+	}
 	rs := core.RoutingState{Applied: applied}
+	if check != nil {
+		rs.Err = check.Error()
+	}
 	var refusal error
 	if m.refusal != nil {
 		refusal = m.refusal()
@@ -263,16 +282,13 @@ func (m *routingManager) inPlace() core.RoutingState {
 		rs.ApplyErr = lastErr.Error()
 	}
 	if applied == nil {
-		return rs
+		return rs, st.Ingress, emergency
 	}
 	// Both are read from the device; either may have gone since the apply.
 	var problems []string
-	rs.Marked = true
-	if m.marking != nil {
-		if err := m.marking(); err != nil {
-			rs.Marked = false
-			problems = append(problems, err.Error())
-		}
+	rs.Marked = check == nil
+	if check != nil {
+		problems = append(problems, check.Error())
 	}
 	if m.verify != nil {
 		if err := m.verify(); err != nil {
@@ -280,24 +296,23 @@ func (m *routingManager) inPlace() core.RoutingState {
 		}
 	}
 	rs.Err = strings.Join(problems, "; ")
-	return rs
+	return rs, st.Ingress, emergency
 }
 
-// markedBy is the rule set whose marks the devices' traffic carries now, and
-// the interfaces it marks traffic from: the applied set while its marking
-// table is loaded, whatever the routing below does with the marks (that, the
-// kernel answers in the probe).
-func (m *routingManager) markedBy() ([]core.RouteRule, []string) {
+func (m *routingManager) markedBy() ([]core.RouteRule, []string, error) {
 	m.mu.Lock()
-	applied, ingress := m.applied, m.ingress
-	m.mu.Unlock()
-	if applied == nil {
-		return nil, ingress
+	defer m.mu.Unlock()
+	st, emergency, err := m.current()
+	if emergency {
+		return nil, nil, errGuardActive
 	}
-	if m.marking != nil && m.marking() != nil {
-		return nil, ingress
+	if err != nil {
+		if m.statePath == "" {
+			return nil, st.Ingress, nil
+		}
+		return nil, nil, err
 	}
-	return applied, ingress
+	return st.Rules, st.Ingress, nil
 }
 
 // Status gives every rule its state as the device reports it (#47): the set
@@ -312,15 +327,23 @@ func (m *routingManager) Status() (core.RulesStatus, error) {
 	if m.conn != nil {
 		conn = m.conn()
 	}
-	rs := m.inPlace()
+	rs, ingress, emergency := m.inPlace()
 	var lookup core.PathLookup
 	if m.probe != nil {
-		m.mu.Lock()
-		ingress := m.ingress
-		m.mu.Unlock()
+
 		lookup = m.probe.view(ingress).Lookup
 	}
-	return core.EvaluateRules(rules, conn, rs, lookup), nil
+	out := core.EvaluateRules(rules, conn, rs, lookup)
+	out.Protection = emergency
+	out.AppliedEmpty = rs.Marked && len(rs.Applied) == 0
+	if m.offload != nil {
+		enabled, e := m.offload()
+		out.Offloading = enabled
+		if e != nil && out.Error == "" {
+			out.Error = "could not check flow offloading"
+		}
+	}
+	return out, nil
 }
 
 // Probe answers where traffic of a device on the network to target goes,
@@ -331,7 +354,10 @@ func (m *routingManager) Probe(target string, port int) (core.RouteProbe, error)
 	if m.probe == nil {
 		return core.RouteProbe{}, fmt.Errorf("openwrt: probing a path is not available on this build: %w", core.ErrNotImplemented)
 	}
-	rules, ingress := m.markedBy()
+	rules, ingress, err := m.markedBy()
+	if err != nil {
+		return core.RouteProbe{}, err
+	}
 	out, err := m.probe.Probe(target, port, rules, ingress)
 	if err != nil || out.Rule == nil {
 		return out, err

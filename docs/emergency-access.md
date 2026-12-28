@@ -147,3 +147,80 @@ included. Use it only if none of the above works.
   settings back.
 - The same router, with a change still waiting for confirmation: the command
   refused and named the time the router would undo it — which it then did.
+
+## Routing protection during startup
+
+OpenWrt loads the applied subnet rules after the boot modules and before
+sysctl enables forwarding. VeilBridge owns the hooks in `inet veilbridge`.
+The forward hook keeps checking the selected tunnel interface and mark
+after the panel starts. Direct exceptions take precedence. Traffic addressed
+to the router, replies to inbound connections and the tunnel's own transport
+remain outside this restriction.
+
+**Disabling panel autostart leaves routing protection in place.** The
+separate `/etc/rc.d/S10veilbridge-boot` step still runs on boot. Protected
+destinations may be unreachable while the tunnel is down.
+
+**Releasing protection or removing VeilBridge can send traffic directly
+to the internet.** Isolate sensitive clients first. To allow direct access
+deliberately, run `veilbridged -release-routing -force` from the console
+or remove the package with `apk del veilbridge` or `opkg remove veilbridge`.
+
+The panel keeps saved edits in its configuration. The applied rules live in
+`/etc/veilbridge/routing.json`, with a checksum. The separate
+`routing.json.clients` marker remembers the protected interfaces. An empty
+marker list also records a completed migration. Keep the whole directory
+together when backing it up. During the first upgrade, the old in-memory
+snapshot wins over saved edits, even when empty. Without a previous
+snapshot the first migration uses the saved rules once.
+
+If the applied file is missing or damaged with protection active, the router
+blocks outbound forwarding from the remembered interfaces, including direct
+exceptions. The panel and SSH are still reachable locally once their services
+start. Review the saved list on the Rules page and apply it. Applying an
+empty list allows direct internet access.
+
+**Flow offloading can send established traffic outside the tunnel.** An
+existing policy is restored even with offloading on. VeilBridge refuses to
+apply additional tunnel destinations, including the whole internet, while
+either offload mode is enabled. In OpenWrt, open Network → Firewall →
+General Settings, disable software and hardware flow offloading, save and
+apply, then apply the rules in VeilBridge. Reconnect existing clients and
+verify the path. VeilBridge does not change those settings.
+
+### Release protection from the console
+
+**This permits direct internet access, including traffic previously sent
+through the tunnel.** Isolate sensitive clients first. If the panel is down,
+use a local console or SSH. Do not apply rules concurrently. Run the
+following only if direct access is acceptable.
+
+```sh
+veilbridged -release-routing -force
+```
+
+This saves an empty applied policy and replaces the live VeilBridge rules.
+It keeps profiles and saved edits. Restarting the service or router does
+not reapply those edits. To restore protection, review and apply the rules
+in the panel. If the command reports an error, check the router before
+assuming that forwarding is open or protected.
+
+### Return to v0.2.1
+
+Have a verified local package for the router's CPU, a backup of
+`/etc/veilbridge`, working console access and no pending changes. The
+older release lacks startup protection. **Traffic may leave directly as soon
+as you release protection.** Keep sensitive clients disconnected.
+
+1. Release protection with the console command above.
+2. Remove the package with `apk del veilbridge` or `opkg remove veilbridge`.
+   Keep the configuration directory. Check that `/etc/rc.d/S10veilbridge-boot`
+   has gone and `nft list table inet veilbridge` reports no such table.
+3. Install the verified local v0.2.1 package with the router's package
+   manager. Confirm that the profiles remain and test connectivity.
+
+A direct downgrade through apk runs the incoming package's upgrade
+scripts. The previous live table can remain even when apk reports success.
+If you already replaced the package directly, **reboot the router** with
+sensitive clients still isolated. Verify the absence of the early script and
+table and check ordinary internet access before reconnecting clients.

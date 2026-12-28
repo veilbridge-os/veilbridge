@@ -36,7 +36,8 @@ import (
 //   - It is small: measured on an OpenWrt 23.05 stand, /etc/config is 2421
 //     bytes packed, so keeping several snapshots costs nothing.
 type uciApplier struct {
-	run commandRunner
+	rebind func() error
+	run    commandRunner
 
 	// configRoot/configDir together address /etc/config: the tar is taken as
 	// `-C <configRoot> <configDir>` so restoring cannot escape the directory.
@@ -296,6 +297,9 @@ func (u *uciApplier) Commit() error {
 	if _, err := u.run(ctx, "/sbin/reload_config"); err != nil {
 		return fmt.Errorf("reload_config after commit: %w", err)
 	}
+	if u.rebind != nil {
+		return u.rebind()
+	}
 	return nil
 }
 
@@ -331,6 +335,9 @@ func (u *uciApplier) Revert(snap core.Snapshot) error {
 	}
 	if _, err := u.run(ctx, "/sbin/reload_config"); err != nil {
 		return fmt.Errorf("revert: reload_config after restoring %s: %w", snap.ID, err)
+	}
+	if u.rebind != nil {
+		return u.rebind()
 	}
 	return nil
 }

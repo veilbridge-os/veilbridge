@@ -708,6 +708,9 @@ func (s *Server) RecoverPendingApply() (bool, error) {
 func (s *Server) applyRoutes(ctx context.Context, _ *struct{}) (*ApplyOutput, error) {
 	out := &ApplyOutput{}
 	if err := s.adapter.Routing().Apply(); err != nil {
+		if errors.Is(err, core.ErrFlowOffloading) {
+			return nil, huma.Error409Conflict(err.Error())
+		}
 		out.Body.OK = false
 		out.Body.Detail = err.Error()
 		return nil, huma.Error502BadGateway("apply routes", err)

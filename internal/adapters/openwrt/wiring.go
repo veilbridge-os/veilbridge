@@ -7,6 +7,7 @@ import (
 	"github.com/veilbridge-os/veilbridge/internal/adapters/openwrt/ubus"
 	"github.com/veilbridge-os/veilbridge/internal/config"
 	"github.com/veilbridge-os/veilbridge/internal/core"
+	"github.com/veilbridge-os/veilbridge/internal/routing"
 	"github.com/veilbridge-os/veilbridge/internal/vpn"
 )
 
@@ -51,9 +52,16 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 	n.run = applier.run
 	r := newRoutingManager(store)
 	r.lan = n.lanDevices
+	r.offload = n.routingOffload
 	r.ensure = v.ensureRules
 	r.verify = v.verifyRules
-	r.marking = func() error { return nftTableInPlace(runCommand) }
+	r.marking = func(st appliedState, emergency bool) error {
+		out, e := nftTableInPlace(runCommand)
+		if e != nil {
+			return e
+		}
+		return (routing.Generator{Ingress: st.Ingress, Emergency: emergency}).Verify(st.Rules, out)
+	}
 	r.refusal = v.routingRefusal
 	r.conn = v.rulesConnection
 	pr := newRouteProber()
@@ -68,6 +76,7 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 	r.probe = pr
 	r.statePath = appliedStatePath
 	r.loadApplied()
+	applier.rebind = r.rebind
 	return &Adapter{
 		vpn:      v,
 		routing:  r,
@@ -93,7 +102,7 @@ func (a *Adapter) Restore() error {
 	if err := a.vpn.Restore(); err != nil {
 		errs = append(errs, err)
 	}
-	if err := a.routing.Apply(); err != nil {
+	if err := a.routing.restore(); err != nil {
 		errs = append(errs, fmt.Errorf("openwrt: routing rules (retrying in the background): %w", err))
 		go a.routing.applyUntilDone()
 	}

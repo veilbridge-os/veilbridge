@@ -1567,12 +1567,18 @@ components:
           format: uri
           readOnly: true
           type: string
+        appliedEmpty:
+          type: boolean
         applyError:
           type: string
         connection:
           $ref: "#/components/schemas/RulesConnection"
         error:
           type: string
+        offloading:
+          type: boolean
+        protection:
+          type: boolean
         refusal:
           type: string
         rules:

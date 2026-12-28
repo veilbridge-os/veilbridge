@@ -8,6 +8,13 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
 
 ## [Unreleased]
 
+### Security
+- OpenWrt restores applied tunnel subnets before forwarding starts and
+  keeps saved edits pending across restarts. Flow offloading can still
+  send traffic outside the tunnel. The Rules page warns about this and
+  blocks applying new tunnel destinations while offloading is enabled.
+  See [routing recovery](docs/emergency-access.md#routing-protection-during-startup).
+
 ### Added
 - **Devices on the local network, in the API** (`GET /api/v1/devices`, #51) —
   one list from the DHCP leases, the neighbour table, the access points and

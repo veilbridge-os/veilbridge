@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/veilbridge-os/veilbridge/internal/adapters/openwrt/ubus"
+	"github.com/veilbridge-os/veilbridge/internal/config"
 	"github.com/veilbridge-os/veilbridge/internal/core"
 )
 
@@ -72,6 +74,10 @@ type emergency struct {
 
 func newEmergency(out io.Writer) *emergency {
 	a := newUCIApplier()
+	m := newRoutingManager(config.NewStore(config.DefaultPath))
+	m.statePath = appliedStatePath
+	m.lan = newNetworkManager(ubus.New()).lanDevices
+	a.rebind = m.rebind
 	return &emergency{
 		configDir:   filepath.Join(a.configRoot, a.configDir),
 		snapshotDir: a.snapshotDir,
@@ -255,6 +261,11 @@ func (e *emergency) lockedRestore(opts RestoreOptions) error {
 		// Expected in failsafe mode, where the services are not running.
 		e.printf("The files are back, but the services could not be told to reload.\nReboot to apply them: reboot\n")
 		return nil
+	}
+	if e.applier.rebind != nil {
+		if err := e.applier.rebind(); err != nil {
+			e.printf("Check routing protection on the Rules page after network recovery.\n")
+		}
 	}
 	e.printf("Done: the network service reloaded the restored settings.\n")
 	if undo != "" {

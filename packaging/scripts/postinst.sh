@@ -58,6 +58,10 @@ fi
 chmod 0700 /etc/veilbridge 2>/dev/null || true
 [ -f "$CONF" ] && chmod 0600 "$CONF"
 
+if [ -f "$CONF" ]; then
+ "$BIN" -migrate-routing || echo "veilbridge: check routing protection on the Rules page" >&2
+fi
+
 /etc/init.d/veilbridge enable 2>/dev/null || true
 
 # The package ships rules for the tunnel into fw4's include directory (#47);

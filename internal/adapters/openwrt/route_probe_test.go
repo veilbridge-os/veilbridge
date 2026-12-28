@@ -285,7 +285,7 @@ func TestRoutingStatus(t *testing.T) {
 			r.probe = (&fakeKernel{tunnelUp: !c.noTunnel}).prober()
 			r.applied, r.lastErr = c.applied, c.lastErr
 			r.verify = func() error { return c.verify }
-			r.marking = func() error { return c.marking }
+			r.marking = func(appliedState, bool) error { return c.marking }
 			r.refusal = func() error { return c.refusal }
 			r.conn = func() core.RulesConnection { return up }
 			st, err := r.Status()
@@ -347,7 +347,7 @@ func TestProbeGoesByTheRulesInPlace(t *testing.T) {
 		t.Errorf("applied rule: got %+v", got)
 	}
 	// The marking table is gone: the devices' traffic carries no mark.
-	r.marking = func() error { return errors.New("no table") }
+	r.marking = func(appliedState, bool) error { return errors.New("no table") }
 	if got, _ = r.Probe("192.0.2.10", 0); got.Via != core.ProbeViaDirect || got.Rule != nil {
 		t.Errorf("no marking table: got %+v", got)
 	}
@@ -425,7 +425,7 @@ func TestNFTTableCheckUsesAnAllowedProgram(t *testing.T) {
 		name, args = n, a
 		return nil, nil
 	}
-	if err := nftTableInPlace(run); err != nil {
+	if _, err := nftTableInPlace(run); err != nil {
 		t.Fatal(err)
 	}
 	if !allowedCommands[name] {
@@ -437,7 +437,7 @@ func TestNFTTableCheckUsesAnAllowedProgram(t *testing.T) {
 	fail := func(context.Context, string, ...string) ([]byte, error) {
 		return nil, errors.New("No such file or directory")
 	}
-	if err := nftTableInPlace(fail); err == nil {
+	if _, err := nftTableInPlace(fail); err == nil {
 		t.Error("a missing table verified")
 	}
 }
@@ -621,7 +621,8 @@ func TestRestartKeepsTheAppliedSet(t *testing.T) {
 
 	again := newStatusRouting(t, probeRules[:1])
 	again.statePath = path
-	again.marking = func() error { return nil }
+	again.store = r.store
+	again.marking = func(appliedState, bool) error { return nil }
 	again.loadApplied()
 	if len(again.applied) != 1 || again.applied[0].Value != probeRules[0].Value || len(again.ingress) != 1 {
 		t.Fatalf("after a restart: applied %v ingress %v", again.applied, again.ingress)
@@ -629,7 +630,8 @@ func TestRestartKeepsTheAppliedSet(t *testing.T) {
 	// The table is gone (a reboot, a flush): nothing is taken back.
 	gone := newStatusRouting(t, probeRules[:1])
 	gone.statePath = path
-	gone.marking = func() error { return errors.New("no table") }
+	gone.store = r.store
+	gone.marking = func(appliedState, bool) error { return errors.New("no table") }
 	gone.loadApplied()
 	if gone.applied != nil {
 		t.Errorf("taken back without its table: %v", gone.applied)

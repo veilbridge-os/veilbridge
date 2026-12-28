@@ -293,7 +293,12 @@ const view = (r: RuleStatus): RowView => views.value.get(r.id) ?? viewOf(r)
 
 const refusal = computed(() => st.value?.refusal ?? '')
 const routingError = computed(() => st.value?.error ?? '')
-const applyError = computed(() => st.value?.applyError ?? '')
+const protection = computed(() => !!st.value?.protection)
+const applyError = computed(() =>
+  protection.value || st.value?.applyError === 'flow-offloading'
+    ? ''
+    : (st.value?.applyError ?? ''),
+)
 const unapplied = computed(() => !!st.value?.unapplied || !!applyError.value)
 const connDown = computed(() => conn.value?.state === 'down' && throughRules.value.length > 0)
 
@@ -306,7 +311,10 @@ const actionError = ref('')
 /** The action's failure when it is not the apply failure the status already
  * reports: the request's error carries the same words behind a prefix. */
 const otherError = computed(() =>
-  applyError.value && actionError.value.endsWith(applyError.value) ? '' : actionError.value,
+  actionError.value.includes('flow-offloading') ||
+  (applyError.value && actionError.value.endsWith(applyError.value))
+    ? ''
+    : actionError.value,
 )
 // Once the rules are in place again (applied here or elsewhere), an earlier
 // failure is history.
@@ -735,13 +743,16 @@ async function checkRow(r: RuleStatus, target?: string) {
     </el-card>
 
     <template v-else>
+      <el-alert v-if="st.offloading" type="warning" :closable="false" show-icon :title="t('routes.offloadTitle')">
+        <p class="vb-rr__alertp">{{ t('routes.offloadHelp') }}</p>
+      </el-alert>
       <!-- What concerns every rule is said once, above the list. -->
-      <el-alert v-if="refusal" type="error" :closable="false" show-icon :title="t('routes.bannerRefusalTitle')">
+      <el-alert v-if="!protection && refusal" type="error" :closable="false" show-icon :title="t('routes.bannerRefusalTitle')">
         <p class="vb-rr__alertp">{{ t('routes.bannerRefusal') }}</p>
         <p class="vb-rr__tech">{{ t('routes.deviceSays', { text: refusal }) }}</p>
       </el-alert>
       <el-alert
-        v-else-if="connDown"
+        v-else-if="!protection && connDown"
         type="error"
         :closable="false"
         show-icon
@@ -752,7 +763,11 @@ async function checkRow(r: RuleStatus, target?: string) {
           <router-link to="/nodes">{{ t('routes.openConn') }}</router-link>
         </p>
       </el-alert>
-      <el-alert v-if="routingError" type="error" :closable="false" show-icon :title="t('routes.bannerErrorTitle')">
+      <el-alert v-if="protection" type="error" :closable="false" show-icon :title="t('routes.protectionTitle')">
+        <p class="vb-rr__alertp">{{ t('routes.protectionHelp') }}</p>
+        <el-button size="small" :loading="working === 'apply'" @click="applyNow">{{ t('routes.applyAgain') }}</el-button>
+      </el-alert>
+      <el-alert v-else-if="routingError" type="error" :closable="false" show-icon :title="t('routes.bannerErrorTitle')">
         <p class="vb-rr__alertp">{{ t('routes.bannerError') }}</p>
         <p class="vb-rr__tech">{{ t('routes.deviceSays', { text: routingError }) }}</p>
         <p v-if="otherError" class="vb-rr__tech">{{ t('routes.deviceSays', { text: otherError }) }}</p>
@@ -766,7 +781,7 @@ async function checkRow(r: RuleStatus, target?: string) {
         show-icon
         :title="t('routes.bannerUnappliedTitle')"
       >
-        <p class="vb-rr__alertp">{{ t('routes.bannerUnapplied') }}</p>
+        <p class="vb-rr__alertp">{{ st.appliedEmpty ? t('routes.bannerEmpty') : t('routes.bannerUnapplied') }}</p>
         <p v-if="otherError" class="vb-rr__tech">{{ t('routes.deviceSays', { text: otherError }) }}</p>
         <p v-if="applyError" class="vb-rr__tech">{{ t('routes.applyFailedSays', { text: applyError }) }}</p>
         <el-button size="small" :loading="working === 'apply'" @click="applyNow">{{ t('routes.applyAgain') }}</el-button>

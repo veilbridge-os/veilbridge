@@ -1342,6 +1342,12 @@ const en = {
     cancel: 'Cancel',
     confirmDelete: 'Delete the rule for {value}? It stops acting at once.',
     foot: 'The state is the router\'s own answer: it checks where the first, the middle and the last address of the network go. "Directly" is stronger than "through": that is how exceptions from a wide rule are made.',
+    offloadTitle: 'Flow offloading may send some traffic outside the tunnel',
+    offloadHelp:
+      'You can save new tunnel rules but cannot apply them yet. In OpenWrt, go to Network → Firewall → General Settings, disable software and hardware flow offloading, then save and apply. Apply the rules here afterwards.',
+    protectionTitle: 'Internet access is paused for protected devices',
+    protectionHelp:
+      'The router could not restore the applied rules. Check the list below and apply the rules again. An empty list allows direct internet access.',
     bannerRefusalTitle: 'Rules "through the connection" do not work on this router',
     bannerRefusal:
       'The router cannot send traffic into a connection. Rules "directly" are not affected.',
@@ -1349,9 +1355,11 @@ const en = {
       '"{name}" is not running — traffic to the networks of the rules "through" is blocked',
     bannerDown:
       'It does not go out directly, so your address is not exposed. The rest of the internet goes as usual, through the provider.',
-    bannerErrorTitle: 'The routing rules were removed from the router',
+    bannerErrorTitle: 'Routing protection could not be verified',
     bannerError:
-      'Someone removed them by hand, or another program did. What happens to the traffic now is said in each row.',
+      'Some traffic may go directly to the internet. Review the rules below and apply them again. If the error persists, check the router settings.',
+    bannerEmpty:
+      'No routing rules are currently applied. Saved rules take effect only after you apply them.',
     bannerUnappliedTitle: 'The last change is not applied',
     bannerUnapplied:
       'The router still acts on the previous set of rules: a deleted rule still acts, a new one does not yet.',

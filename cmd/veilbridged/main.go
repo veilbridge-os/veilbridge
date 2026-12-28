@@ -44,7 +44,50 @@ func main() {
 		keep         = flag.Bool("keep-current", false, "after checking a blocked change, keep possibly partial settings without rollback (requires -force, then restart the service)")
 		force        = flag.Bool("force", false, "override the wait for network restore, or explicitly authorize -keep-current")
 	)
+	migrate := flag.Bool("migrate-routing", false, "import the applied rules on first upgrade")
+	boot := flag.Bool("boot-routing", false, "load the last applied routing policy before forwarding")
+	release := flag.Bool("release-routing", false, "remove routing protection and allow direct traffic")
 	flag.Parse()
+	if *boot || *migrate || *release {
+		invalid := flag.NArg() != 0
+		flag.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "boot-routing":
+				invalid = invalid || !*boot || *release || *migrate
+			case "migrate-routing":
+				invalid = invalid || !*migrate || *release || *boot
+			case "release-routing":
+				invalid = invalid || !*release
+			case "force":
+				invalid = invalid || !*release
+			case "config":
+			default:
+				invalid = true
+			}
+		})
+		if invalid {
+			log.Fatal("run the routing command separately")
+		}
+	}
+	if *migrate {
+		if err := openwrt.MigrateRouting(*configPath); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *boot || *release {
+		if *release {
+			fmt.Fprintln(os.Stderr, "Warning: protected traffic will go directly to the internet.")
+			if !*force || *boot {
+				fmt.Fprintln(os.Stderr, "Use -release-routing -force alone to confirm.")
+				os.Exit(1)
+			}
+		}
+		if err := openwrt.BootRouting(*configPath, *release); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	if *keep {
 		if !validKeepRequest(flag.CommandLine, *force) {

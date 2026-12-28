@@ -1760,9 +1760,12 @@ export interface components {
              * @example /api/v1/schemas/RulesStatus.json
              */
             readonly $schema?: string;
+            appliedEmpty?: boolean;
             applyError?: string;
             connection: components["schemas"]["RulesConnection"];
             error?: string;
+            offloading?: boolean;
+            protection?: boolean;
             refusal?: string;
             rules: components["schemas"]["RuleStatus"][] | null;
             unapplied: boolean;
