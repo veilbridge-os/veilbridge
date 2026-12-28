@@ -121,13 +121,18 @@ for the release binaries and the [roadmap](#roadmap) for what is next.
   whole IPv4 internet through the connection, with exceptions that go direct.
   If the connection is down, that traffic is refused, not sent out by the
   provider. The rules hold from the start of boot, before the router forwards
-  anything; edits wait until you press Apply. Known limits: IPv6 needs its own
-  rule ([#64](https://github.com/veilbridge-os/veilbridge/issues/64)), and new
+  anything. A rule acts as soon as you save it; if it could not be applied, the
+  previous rules stay, also after a reboot, until you apply again. Known
+  limits: IPv6 needs its own rule
+  ([#64](https://github.com/veilbridge-os/veilbridge/issues/64)), and new
   tunnel rules are refused while flow offloading is on, because offloaded
   traffic can bypass them
 - **Newer AmneziaWG profiles** — through 3.1. Connecting can be cancelled, a
   failed switch keeps the tunnel that works, and you can return to the previous
   profile. One connection is active at a time
+- **AmneziaWG through the kernel module** — used when the router has a matching
+  module; otherwise the tunnel runs inside the panel's process, with its memory
+  limited on routers with 192-256 MB. The module is not in the package yet
 - **Changes survive a crash** — if the panel stops or the router reboots before
   you confirm a change, the previous settings come back
 - **Devices screen** — who is on the network now, who is new, how each is

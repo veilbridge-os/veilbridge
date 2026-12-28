@@ -91,8 +91,9 @@ as a diff with the confirmation timer.
   says once, above the list, what concerns every rule. A new rule starts with
   what the person wants; a field above the list checks where traffic to an
   address or a name goes (`POST /routes/probe`); an empty screen is a path of
-  three steps. Rules do not use the apply bar: edits are saved first and act
-  after Apply on this screen, also across a reboot. With flow offloading on,
+  three steps. Rules do not use the apply bar: saving or deleting one applies
+  the set at once. If that fails, the screen says that the previous set still
+  acts, also after a reboot, and offers to apply again. With flow offloading on,
   new tunnel destinations are refused with the reason. Domain rules are
   listed and can only be deleted until the domain filter exists.
 

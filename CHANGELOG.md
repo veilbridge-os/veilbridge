@@ -154,6 +154,20 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   field, like the addresses it keeps to itself: traffic to it is not routed.
 
 ### Changed
+- **The AmneziaWG kernel module is used when the router has it** (#71). It has
+  to be loaded, match the running kernel and be the version this build was
+  tested with, and the profile's settings have to be ones checked with the
+  module. Otherwise the tunnel runs inside the panel's process, as before.
+  The nodes screen says which one runs and why. The module is not part of the
+  package and OpenWrt's feeds do not carry it.
+- **A profile is checked completely before it is used.** A value no engine can
+  run is refused when the file is imported, with the name of the field. A
+  profile saved earlier stays on the list and says what is wrong with it.
+- **The remaining screens follow the new mockups**: devices, Wi-Fi, local
+  network, firewall, static routes, routing rules, the menu, the header and
+  the apply bar. On phones and tablets buttons, menus and lists are easier to
+  hit, and the menus and dialogs can be used from a keyboard. The nodes
+  screen keeps its look for now.
 - **AmneziaWG tunnels** now support newer profiles through 3.1. You can
   keep profiles that share a server key, cancel a connection attempt,
   disconnect without deleting a profile, and return to the previous profile
@@ -228,6 +242,24 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- **The tunnel no longer uses up the memory of a 256 MB router** (#69). Under
+  an ordinary load from one phone the panel could grow to about 145 MB, and
+  the system stopped it. On routers with 192-256 MB it now limits its own
+  memory while the tunnel runs inside it. An explicit `GOMEMLIMIT` wins.
+- **A double tap on "Apply" no longer confirms the change.** On a phone "Yes,
+  still connected" came up where "Apply" had been, and the second tap took
+  the automatic rollback away. The bar now takes no presses for a second after
+  it changes, and each press it ignores starts that second again.
+- The local network screen wiped what was being typed every 15 seconds, showed
+  the settings in use instead of the saved draft, and turned an unlimited lease
+  into 12 hours when saved. A failed reading no longer reads as "no local
+  network".
+- Saving a firewall rule or a static route that was removed elsewhere left the
+  window open without a word; it now says so.
+- When the tunnel's statistics cannot be read, the panel says that the state is
+  unknown instead of calling a working tunnel disconnected.
+- On the routing rules screen and the dashboard, internal codes such as
+  `flow-offloading` are replaced with words.
 - **A network change is no longer undone by the panel's own restart.** After a
   rule, a profile or a device name was saved, the next change of the network
   settings restarted the panel, which undid that change before it could be
