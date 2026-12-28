@@ -212,12 +212,63 @@ Have a verified local package for the router's CPU, a backup of
 older release lacks startup protection. **Traffic may leave directly as soon
 as you release protection.** Keep sensitive clients disconnected.
 
-1. Release protection with the console command above.
-2. Remove the package with `apk del veilbridge` or `opkg remove veilbridge`.
-   Keep the configuration directory. Check that `/etc/rc.d/S10veilbridge-boot`
-   has gone and `nft list table inet veilbridge` reports no such table.
-3. Install the verified local v0.2.1 package with the router's package
-   manager. Confirm that the profiles remain and test connectivity.
+On **apk**, removing VeilBridge can also remove automatically installed
+dependencies. Without internet access, the older package alone cannot
+bring them back. Keep the console open and stop at any failed check.
+
+1. **Before releasing protection**, save the verified v0.2.1 package as
+   `/tmp/old.apk`. Make the installed dependencies explicit and simulate
+   both operations offline. Only use `--allow-untrusted` with the package
+   you verified. Check that the removal plan keeps the dependencies and
+   removes only VeilBridge. If anything is missing, stay protected until
+   you have the matching packages for this OpenWrt build and kernel.
+
+   ```sh
+   apk --no-network add kmod-tun nftables
+   apk --no-network --simulate add --allow-untrusted /tmp/old.apk
+   apk --no-network --simulate del veilbridge
+   ```
+
+2. Release protection with the console command above. **Direct traffic is
+   now possible.** Keep `/etc/veilbridge` intact. Remove the current package
+   and check that the dependency and configuration remain.
+
+   ```sh
+   apk --no-network del veilbridge
+   apk --no-network info -e kmod-tun
+   test -s /etc/veilbridge/config.json
+   test ! -e /etc/rc.d/S10veilbridge-boot
+   nft list table inet veilbridge
+   ```
+
+   The last command should report that the table does not exist. Stop if
+   the table is still present or the check failed for another reason.
+
+3. Install the local copy. Check for v0.2.1 and a running service.
+
+   ```sh
+   apk --no-network add --allow-untrusted /tmp/old.apk
+   veilbridged -version
+   /etc/init.d/veilbridge running
+   ```
+
+4. Sign in locally and check your profiles. Reboot with clients still
+   isolated. Repeat the version, service and `kmod-tun` checks, verify
+   `test -c /dev/net/tun`, sign in again and check local SSH and ordinary
+   internet access. Check the tunnel separately before relying on it.
+
+On **opkg**, first verify that the dependencies are installed and that
+you have matching local copies. Release protection, run
+`opkg remove veilbridge` without automatic dependency removal, keep
+`/etc/veilbridge` and check for the same absent boot script and table.
+Use `opkg install /tmp/old.ipk` with the verified file, then repeat the
+version, service and access checks above. Use `opkg status kmod-tun`
+to confirm the module is installed.
+
+If you later upgrade from v0.2.1 to a version with startup protection,
+keep clients isolated until you verify the rules and traffic path. Apply
+the reviewed rules explicitly if needed. v0.2.1 did not route forwarded
+traffic through the tunnel or write a temporary routing snapshot.
 
 A direct downgrade through apk runs the incoming package's upgrade
 scripts. The previous live table can remain even when apk reports success.
