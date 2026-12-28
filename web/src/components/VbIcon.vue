@@ -59,6 +59,7 @@ import {
   VbForward,
   VbGlobe,
   VbGrip,
+  VbHalf,
   VbInfo,
   VbIPv6,
   VbPath,
@@ -104,6 +105,8 @@ const REGISTRY: Record<string, Component> = {
   fork: Sort,
   pin: Paperclip,
   tabs: Grid,
+  // The theme button.
+  half: VbHalf,
   // The firewall screen (#36): the section, a drag handle, the two arrows of a
   // move, and "change" — the pen is already "draft".
   filter: Filter,

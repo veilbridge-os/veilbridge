@@ -17,6 +17,7 @@ import { parseWords, scheduleWords } from '@/lib/schedule'
 import { bandWord, countryName, securityWord } from '@/lib/wifi'
 import { deviceNames } from '@/stores/deviceNames'
 import { acknowledgeDraft, refreshApply, refreshStaged, submitDraft, useLive } from '@/stores/live'
+import VbIcon from './VbIcon.vue'
 
 const { t, te, locale } = useI18n()
 const { fmtDuration } = useDuration()
@@ -188,6 +189,9 @@ function routeValue(key: string, value: string): string | null {
   }
   return null
 }
+
+/** An address or a number is compared digit by digit: it gets the mono face. */
+const isExact = (v: string) => /^[0-9a-f.:/]+$/i.test(v) && /\d/.test(v)
 
 // applying is true between pressing Apply and learning any outcome. It is a
 // local flag because no server state can describe it: the server may already
@@ -383,7 +387,10 @@ function dismiss() {
   <div
     v-if="visible"
     class="vb-applybar"
-    :class="`vb-applybar--${applying ? 'applying' : phase}`"
+    :class="[
+      `is-${showDraft ? 'draft' : applying ? 'applying' : phase}`,
+      { 'is-failed': !showDraft && !applying && confirmFailed && !expired && !unreachable },
+    ]"
     role="region"
     :aria-label="t('apply.applyNow')"
   >
@@ -398,10 +405,10 @@ function dismiss() {
             {{ t('apply.mayCutAccess') }}
           </el-tag>
         </div>
-        <p v-if="review.failed" role="alert">{{ t('apply.unreadable') }}</p>
-        <p v-else-if="review.changed && draft.length" role="alert">{{ t('apply.changed') }}</p>
+        <p v-if="review.failed" role="alert" class="vb-applybar__say">{{ t('apply.unreadable') }}</p>
+        <p v-else-if="review.changed && draft.length" role="alert" class="vb-applybar__say">{{ t('apply.changed') }}</p>
         <dl v-if="draft.length" class="vb-applybar__diff">
-          <template v-for="c in draft" :key="c.detail || c.label">
+          <div v-for="c in draft" :key="c.detail || c.label" class="vb-applybar__row">
             <!-- subject: WHICH of several entries a field belongs to. Without
                  it, switching off the rule that keeps the panel reachable
                  read "Rule is on: yes → no" and nothing said which rule. -->
@@ -410,25 +417,38 @@ function dismiss() {
               <span v-if="subjectOf(c)" class="vb-applybar__subject">{{ subjectOf(c) }}</span>
             </dt>
             <dd>
-              <s v-if="shownValue(c, c.from)">{{ shownValue(c, c.from) }}</s>
+              <s v-if="shownValue(c, c.from)" :class="{ 'vb-mono': isExact(shownValue(c, c.from)) }">{{ shownValue(c, c.from) }}</s>
               <span v-else class="vb-applybar__unset">{{ t('apply.wasUnset') }}</span>
-              <strong>{{ shownValue(c, c.to) || t('apply.nowNothing') }}</strong>
+              <strong :class="{ 'vb-mono': isExact(shownValue(c, c.to)) }">{{ shownValue(c, c.to) || t('apply.nowNothing') }}</strong>
             </dd>
-          </template>
+          </div>
         </dl>
-        <el-button v-if="draft.length" link size="small" class="vb-applybar__techtoggle" @click="showTech = !showTech">
+        <button
+          v-if="draft.length"
+          type="button"
+          class="vb-textact vb-applybar__techtoggle"
+          :aria-expanded="showTech"
+          @click="showTech = !showTech"
+        >
           {{ showTech ? t('apply.hideTechnical') : t('apply.showTechnical') }}
-        </el-button>
+        </button>
         <dl v-if="showTech" class="vb-applybar__tech">
           <template v-for="c in draft" :key="`k-${c.detail || c.label}`">
             <dt>{{ c.detail }}</dt>
             <dd>{{ c.from || '—' }} → {{ c.to || '—' }}</dd>
           </template>
         </dl>
-        <p v-if="dangerous">{{ t('apply.autoRevertHint') }}</p>
+        <p v-if="dangerous" class="vb-applybar__hint">{{ t('apply.autoRevertHint') }}</p>
         <p v-if="applyError" class="vb-applybar__err">{{ applyError }}</p>
       </div>
       <div class="vb-applybar__actions">
+        <el-button
+          v-if="draft.length && !review.failed && !review.changed"
+          :key="'discard' + review.version"
+          :data-version="review.version"
+          :disabled="draftPending"
+          @click="discardDraft"
+        >{{ t('apply.discard') }}</el-button>
         <el-button v-if="review.failed" @click="refreshStaged">{{ t('apply.refreshState') }}</el-button>
         <el-button
           v-else-if="review.changed"
@@ -448,18 +468,12 @@ function dismiss() {
         >
           {{ t('apply.applyNow') }}
         </el-button>
-        <el-button
-          v-if="draft.length && !review.failed && !review.changed"
-          :key="'discard' + review.version"
-          :data-version="review.version"
-          :disabled="draftPending"
-          @click="discardDraft"
-        >{{ t('apply.discard') }}</el-button>
       </div>
     </template>
 
     <!-- 1. Applying, and the panel has not heard back. Normal, not an error. -->
     <template v-else-if="applying">
+      <VbIcon name="loop" size="lg" class="vb-applybar__ico is-loading" />
       <div class="vb-applybar__body">
         <strong>{{ t('apply.applying') }}</strong>
         <p>{{ t('apply.applyingHint') }}</p>
@@ -474,7 +488,7 @@ function dismiss() {
         <el-progress
           :percentage="progress"
           :show-text="false"
-          :stroke-width="3"
+          :stroke-width="4"
           class="vb-applybar__progress"
         />
       </div>
@@ -509,6 +523,7 @@ function dismiss() {
 
     <!-- 3. Nobody confirmed: the device undid the change by itself. -->
     <template v-else-if="phase === 'reverted' && finished">
+      <VbIcon name="undo" size="lg" class="vb-applybar__ico" />
       <div class="vb-applybar__body" role="alert">
         <strong>{{ t('apply.reverted') }}</strong>
         <p>{{ notice }}</p>
@@ -524,6 +539,7 @@ function dismiss() {
     <!-- 4. The worst state, and the one that must not be hidden: the undo
          itself failed, so the answer is a cable, not a button. -->
     <template v-else-if="phase === 'revert_failed' && finished">
+      <VbIcon name="alert" size="lg" class="vb-applybar__ico" />
       <div class="vb-applybar__body" role="alert">
         <strong>{{ t('apply.revertFailed') }}</strong>
         <p>{{ notice }}</p>
@@ -538,6 +554,8 @@ function dismiss() {
 
 <style scoped>
 .vb-applybar {
+  --bar-tone: var(--vb-text);
+
   position: sticky;
   bottom: 0;
   z-index: 20;
@@ -545,37 +563,75 @@ function dismiss() {
   flex-wrap: wrap;
   gap: 16px;
   align-items: center;
-  padding: 14px 20px;
-  border-top: 3px solid var(--el-color-warning);
-  background: var(--el-bg-color);
+  padding: 16px 20px;
+  border-top: 2px solid var(--vb-accent);
+  background: var(--vb-surface);
   box-shadow: 0 -6px 18px rgb(0 0 0 / 8%);
 }
-.vb-applybar--reverted {
-  border-top-color: var(--el-color-success);
+/* The tone says how much it asks: nothing yet, a decision against the clock,
+   news, trouble. */
+.vb-applybar.is-draft {
+  border-top: 1px solid var(--vb-border-strong);
 }
-.vb-applybar--revert_failed {
+.vb-applybar.is-applying {
+  background: var(--vb-surface-2);
+}
+.vb-applybar.is-awaiting_confirm {
+  --bar-tone: var(--el-color-warning);
+
+  border-top-color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+}
+.vb-applybar.is-reverted {
+  background: var(--vb-accent-soft);
+}
+.vb-applybar.is-revert_failed,
+.vb-applybar.is-failed {
+  --bar-tone: var(--el-color-danger);
+
   border-top-color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
 }
-.vb-applybar--applying {
-  border-top-color: var(--el-color-info);
+.vb-applybar__ico {
+  flex: none;
+  font-size: 24px;
+  color: var(--vb-accent-ink);
+}
+.is-revert_failed .vb-applybar__ico {
+  color: var(--bar-tone);
+}
+.vb-applybar__ico.is-loading {
+  animation: vb-applybar-turn 2s linear infinite;
+}
+@keyframes vb-applybar-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vb-applybar__ico.is-loading {
+    animation: none;
+  }
 }
 .vb-applybar__timer {
-  min-width: 190px;
+  min-width: 208px;
 }
 .vb-applybar__clock {
+  color: var(--bar-tone);
+  font-family: var(--vb-font-mono);
   font-size: 30px;
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 36px;
 }
 .vb-applybar__unit {
   margin-left: 8px;
-  color: var(--el-text-color-secondary);
+  color: var(--vb-muted);
+  font-size: 12px;
 }
 .vb-applybar__progress {
-  margin-top: 6px;
-}
-.vb-applybar--idle {
-  border-top-color: var(--el-color-primary);
+  --el-color-primary: var(--bar-tone);
+  --el-border-color-lighter: color-mix(in srgb, var(--bar-tone) 35%, transparent);
 }
 .vb-applybar__body {
   flex: 1 1 320px;
@@ -583,12 +639,19 @@ function dismiss() {
      unbreakable line widened the whole bar past a 360 px screen. */
   min-width: 0;
 }
-/* Element Plus buttons never wrap. The Russian label of this toggle is wider
-   than a 360 px phone, and it pushed the bar 3 px off screen (measured). */
+.vb-applybar__body strong {
+  font-weight: 600;
+}
+.is-revert_failed .vb-applybar__body > strong,
+.is-failed .vb-applybar__body > strong {
+  color: var(--bar-tone);
+}
 .vb-applybar__techtoggle {
-  white-space: normal;
-  height: auto;
-  text-align: left;
+  font-size: 12px;
+  text-decoration: none;
+}
+.vb-applybar__techtoggle:hover {
+  text-decoration: underline;
 }
 .vb-applybar__head {
   display: flex;
@@ -596,39 +659,55 @@ function dismiss() {
   align-items: center;
   flex-wrap: wrap;
 }
-.vb-applybar__diff,
+.vb-applybar__diff {
+  box-sizing: border-box;
+  max-width: 920px;
+  margin: 8px 0;
+  border: 1px solid var(--vb-border);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.vb-applybar__row {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+.vb-applybar__row + .vb-applybar__row {
+  border-top: 1px solid var(--vb-border);
+}
 .vb-applybar__tech {
   display: grid;
-  grid-template-columns: minmax(120px, max-content) 1fr;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
   gap: 2px 16px;
   margin: 8px 0 4px;
+  color: var(--vb-muted);
+  font-family: var(--vb-font-mono);
+  font-size: 12px;
 }
 .vb-applybar__diff dt,
-.vb-applybar__tech dt {
-  color: var(--el-text-color-secondary);
+.vb-applybar__unset,
+.vb-applybar__diff s {
+  color: var(--vb-muted);
 }
 .vb-applybar__diff dd,
 .vb-applybar__tech dd {
-  margin: 0;
   display: flex;
-  gap: 8px;
   flex-wrap: wrap;
-}
-.vb-applybar__diff s,
-.vb-applybar__unset {
-  color: var(--el-text-color-secondary);
+  gap: 4px 8px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .vb-applybar__subject {
   display: block;
-  color: var(--el-text-color-primary);
+  color: var(--vb-text);
   overflow-wrap: anywhere;
 }
-.vb-applybar__tech {
-  font-family: var(--el-font-family-mono, monospace);
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-.vb-applybar__err {
+.vb-applybar__body .vb-applybar__err {
   color: var(--el-color-danger);
 }
 /* The diff can be long; the countdown and the buttons may never be pushed off
@@ -641,18 +720,29 @@ function dismiss() {
 }
 .vb-applybar__body p {
   margin: 4px 0 0;
-  color: var(--el-text-color-regular);
+  color: var(--vb-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.vb-applybar__body .vb-applybar__say {
+  color: var(--vb-text);
+  font-size: 13px;
+  line-height: 20px;
 }
 .vb-applybar__id {
   display: inline-block;
-  margin-top: 6px;
+  margin-top: 4px;
+  color: var(--vb-muted);
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  overflow-wrap: anywhere;
 }
 .vb-applybar__actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+.vb-applybar__actions .el-button + .el-button {
+  margin-left: 0;
 }
 /* On a phone the bar stacks, but it never moves into a menu: a countdown to
    an automatic rollback is the one thing that may not be hidden. */
@@ -660,6 +750,11 @@ function dismiss() {
   .vb-applybar {
     flex-direction: column;
     align-items: stretch;
+    gap: 8px;
+    padding: 12px;
+  }
+  .vb-applybar__ico {
+    display: none;
   }
   /* Stacked, the 320px of the row above become a height: a hole of half a
      phone between the question and its two buttons. */
@@ -668,18 +763,31 @@ function dismiss() {
   }
   /* Two columns of six characters each is not a table, it is a puzzle: on a
      phone the name goes above the value, as in the accepted mockup. */
-  .vb-applybar__diff,
+  .vb-applybar__diff {
+    border: 0;
+  }
+  .vb-applybar__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    min-height: 0;
+    padding: 4px 0;
+  }
+  .vb-applybar__row + .vb-applybar__row {
+    border-top: 0;
+  }
   .vb-applybar__tech {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
-  .vb-applybar__diff dt,
   .vb-applybar__tech dt {
     margin-top: 8px;
   }
-  .vb-applybar__actions .el-button {
-    width: 100%;
-    margin: 0 0 8px;
+  .vb-applybar__actions {
+    flex-direction: column;
+  }
+  /* The main step on top, as in the confirmation. */
+  .is-draft .vb-applybar__actions {
+    flex-direction: column-reverse;
   }
 }
 </style>

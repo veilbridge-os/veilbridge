@@ -13,21 +13,11 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { clearToken } from '@/api/client'
-import { LOCALES, setLocale } from '@/i18n'
 import { startLive, stopLive, useLive } from '@/stores/live'
-import { setTheme, type ThemeChoice, theme } from '@/stores/theme'
 import ApplyBar from './ApplyBar.vue'
+import ShellNav, { type NavItem } from './ShellNav.vue'
+import ShellPrefs from './ShellPrefs.vue'
 import VbIcon from './VbIcon.vue'
-
-interface NavItem {
-  key: string
-  path: string
-  group: string
-  /** capability that must be on for this section to exist at all (D-17). */
-  needs?: string
-  /** false while the section is planned but not implemented. */
-  ready: boolean
-}
 
 const NAV: NavItem[] = [
   { key: 'dashboard', path: '/', group: '', ready: true },
@@ -59,14 +49,14 @@ const NAV: NavItem[] = [
 const NAV_ICON: Record<string, string> = {
   dashboard: 'dash',
   internet: 'globe',
-  nodes: 'node',
+  nodes: 'lock',
   policies: 'policy',
   network: 'net',
   wifi: 'wifi',
   devices: 'dev',
   rules: 'rule',
   firewall: 'filter',
-  staticRoutes: 'route',
+  staticRoutes: 'path',
   system: 'sys',
 }
 
@@ -154,6 +144,8 @@ const deviceLine = computed(() => {
 function pathOf(item: NavItem) {
   return PATH_OVERRIDE[item.key] ?? item.path
 }
+const isActive = (item: NavItem) => route.path === pathOf(item)
+const iconOf = (item: NavItem) => NAV_ICON[item.key] ?? 'dash'
 
 function go(item: NavItem) {
   if (!item.ready) return
@@ -190,51 +182,43 @@ watch(locale, () => {
   document.documentElement.lang = String(locale.value)
 })
 
-const activePath = computed(() => route.path)
+// The apply bar is never covered, the open menu included: a countdown to an
+// automatic rollback is the one thing that may not be hidden. The drawer ends
+// where the bar begins, and the bar's height changes with its state.
+const barHeight = ref(0)
+let barWatch: ResizeObserver | null = null
+function followBar() {
+  barHeight.value = document.querySelector<HTMLElement>('.vb-applybar')?.offsetHeight ?? 0
+}
+watch(drawer, (open) => {
+  barWatch?.disconnect()
+  barWatch = null
+  if (!open) return
+  followBar()
+  // The bar comes and goes with its state: watch the column it stands in.
+  barWatch = new ResizeObserver(followBar)
+  for (const e of document.querySelectorAll('.vb-content, .vb-applybar')) barWatch.observe(e)
+})
+onUnmounted(() => barWatch?.disconnect())
 </script>
 
 <template>
-  <div class="vb-shell">
+  <div class="vb-shell" :class="{ 'is-menu': drawer }">
     <aside class="vb-side">
-      <div class="vb-side__brand">
-        <strong>VeilBridge</strong>
-        <small v-if="system?.hostname">{{ system.hostname }}</small>
+      <div class="vb-brand">
+        <VbIcon name="bridge" class="vb-brand__ico" />
+        <span class="vb-brand__name">
+          <strong>VeilBridge</strong>
+          <small v-if="system?.hostname">{{ system.hostname }}</small>
+        </span>
       </div>
-      <nav class="vb-side__nav" :aria-label="t('shell.menu')">
-        <template v-for="g in groups" :key="g.group || 'root'">
-          <div v-if="g.group" class="vb-side__group">{{ t(`shell.${g.group}`) }}</div>
-          <button
-            v-for="item in g.items"
-            :key="item.key"
-            type="button"
-            class="vb-side__item"
-            :class="{
-              'is-active': activePath === pathOf(item),
-              'is-disabled': !item.ready,
-            }"
-            :disabled="!item.ready"
-            :title="item.ready ? undefined : t('shell.notBuilt')"
-            @click="go(item)"
-          >
-            <span class="vb-side__label">
-              <VbIcon :name="NAV_ICON[item.key] ?? 'dash'" />
-              {{ t(`shell.${item.key}`) }}
-            </span>
-            <el-tag v-if="!item.ready" size="small" type="info">{{ t('shell.soon') }}</el-tag>
-          </button>
-        </template>
-      </nav>
+      <ShellNav :groups="groups" :active="isActive" :icon="iconOf" @go="go" />
     </aside>
 
     <div class="vb-main">
       <header class="vb-head">
-        <el-button
-          class="vb-head__burger"
-          text
-          :aria-label="t('shell.openMenu')"
-          @click="drawer = true"
-        >
-          ☰
+        <el-button class="vb-head__burger" :aria-label="t('shell.openMenu')" @click="drawer = true">
+          <VbIcon name="menu" />
         </el-button>
         <div class="vb-head__device">
           <strong>{{ system?.hostname ?? 'VeilBridge' }}</strong>
@@ -246,7 +230,7 @@ const activePath = computed(() => route.path)
           :aria-label="t('shell.openSearch')"
           @click="searchOpen = true"
         >
-          <VbIcon name="search" size="sm" class="vb-head__search-ico" />
+          <VbIcon name="search" class="vb-head__search-ico" />
           <span>{{ t('shell.search') }}</span>
           <kbd>{{ t('shell.searchHint') }}</kbd>
         </button>
@@ -261,47 +245,9 @@ const activePath = computed(() => route.path)
           <i class="vb-dot" :class="reachable ? 'is-live' : 'is-down'" aria-hidden="true" />
           {{ freshness }}
         </span>
-        <!-- Language and logout live in the drawer on a phone: at 360 the
-             header has room for the device, the search and the freshness
-             mark, and nothing else fits without overflowing. -->
-        <div class="vb-head__wide-only">
-          <el-dropdown trigger="click" @command="(v: ThemeChoice) => setTheme(v)">
-            <span class="vb-head__lang" :title="t('shell.theme')">
-              {{ theme === 'dark' ? '◐' : theme === 'light' ? '○' : '◑' }}
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="system" :disabled="theme === 'system'">
-                  {{ t('shell.themeSystem') }}
-                </el-dropdown-item>
-                <el-dropdown-item command="light" :disabled="theme === 'light'">
-                  {{ t('shell.themeLight') }}
-                </el-dropdown-item>
-                <el-dropdown-item command="dark" :disabled="theme === 'dark'">
-                  {{ t('shell.themeDark') }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <el-dropdown trigger="click" @command="setLocale">
-            <span class="vb-head__lang">
-              {{ LOCALES.find((l) => l.code === locale)?.nativeName ?? 'English' }} ▾
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item
-                  v-for="l in LOCALES"
-                  :key="l.code"
-                  :command="l.code"
-                  :disabled="l.code === locale"
-                >
-                  {{ l.nativeName }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <el-button text @click="logout">{{ t('nav.logout') }}</el-button>
-        </div>
+        <!-- They live in the drawer on a phone: the header has room for the
+             device, the search and the freshness mark, and nothing else. -->
+        <ShellPrefs class="vb-head__prefs" @logout="logout" />
       </header>
 
       <!-- Losing the stream is routine on a router, so it is an inline banner
@@ -331,43 +277,27 @@ const activePath = computed(() => route.path)
       <ApplyBar />
     </div>
 
-    <el-drawer v-model="drawer" direction="ltr" size="270px" :title="t('shell.menu')">
-      <nav class="vb-side__nav">
-        <template v-for="g in groups" :key="g.group || 'root'">
-          <div v-if="g.group" class="vb-side__group">{{ t(`shell.${g.group}`) }}</div>
-          <button
-            v-for="item in g.items"
-            :key="item.key"
-            type="button"
-            class="vb-side__item"
-            :class="{ 'is-active': activePath === pathOf(item), 'is-disabled': !item.ready }"
-            :disabled="!item.ready"
-            @click="go(item)"
-          >
-            <span class="vb-side__label">
-              <VbIcon :name="NAV_ICON[item.key] ?? 'dash'" />
-              {{ t(`shell.${item.key}`) }}
-            </span>
-            <el-tag v-if="!item.ready" size="small" type="info">{{ t('shell.soon') }}</el-tag>
-          </button>
-        </template>
-      </nav>
-      <div class="vb-drawer__foot">
-        <el-select
-          :model-value="theme"
-          size="default"
-          :aria-label="t('shell.theme')"
-          @change="(v: ThemeChoice) => setTheme(v)"
-        >
-          <el-option value="system" :label="t('shell.themeSystem')" />
-          <el-option value="light" :label="t('shell.themeLight')" />
-          <el-option value="dark" :label="t('shell.themeDark')" />
-        </el-select>
-        <el-select :model-value="locale" size="default" @change="setLocale">
-          <el-option v-for="l in LOCALES" :key="l.code" :value="l.code" :label="l.nativeName" />
-        </el-select>
-        <el-button @click="logout">{{ t('nav.logout') }}</el-button>
+    <el-drawer
+      v-model="drawer"
+      direction="ltr"
+      size="min(296px, 88vw)"
+      :title="t('shell.menu')"
+      :with-header="false"
+      class="vb-drawer"
+      :style="{ '--vb-bar': `${barHeight}px` }"
+    >
+      <div class="vb-brand">
+        <VbIcon name="bridge" class="vb-brand__ico" />
+        <span class="vb-brand__name">
+          <strong>VeilBridge</strong>
+          <small v-if="system?.hostname">{{ system.hostname }}</small>
+        </span>
+        <el-button class="vb-brand__close" :aria-label="t('apply.close')" @click="drawer = false">
+          <VbIcon name="close" />
+        </el-button>
       </div>
+      <ShellNav drawer :groups="groups" :active="isActive" :icon="iconOf" @go="go" />
+      <ShellPrefs words class="vb-drawer__foot" @logout="logout" />
     </el-drawer>
 
     <el-dialog v-model="searchOpen" :title="t('shell.search')" width="min(520px, 92vw)" top="10vh">
@@ -375,6 +305,7 @@ const activePath = computed(() => route.path)
       <ul class="vb-search">
         <li v-for="{ item, via } in searchResults" :key="item.key">
           <button type="button" :disabled="!item.ready" @click="go(item)">
+            <VbIcon :name="iconOf(item)" class="vb-search__ico" />
             {{ t(`shell.${item.key}`) }}
             <small v-if="via">{{ t('shell.foundBy', { word: via }) }}</small>
             <small v-else-if="item.group">{{ t(`shell.${item.group}`) }}</small>
@@ -399,72 +330,54 @@ const activePath = computed(() => route.path)
   background: var(--el-bg-color-page);
 }
 .vb-side {
+  box-sizing: border-box;
   width: 264px;
   flex: none;
   border-right: 1px solid var(--el-border-color-light);
   background: var(--el-bg-color);
 }
-.vb-side__brand {
+.vb-brand {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 18px 20px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-.vb-side__brand small {
-  color: var(--el-text-color-secondary);
-  font-family: var(--el-font-family-mono, monospace);
-}
-.vb-side__nav {
-  padding: 12px;
-}
-.vb-side__group {
-  padding: 14px 10px 6px;
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--el-text-color-secondary);
-}
-.vb-side__label {
-  display: inline-flex;
+  gap: 8px;
   align-items: center;
-  gap: 10px;
+  box-sizing: border-box;
+  height: 72px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--vb-border);
+}
+.vb-brand__ico {
+  flex: none;
+  font-size: 24px;
+}
+.vb-brand__name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-width: 0;
 }
-.vb-side__item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  /* Мерки артборда каркаса: высота 44 при отступах 0 10, а не 38 при 9/12. */
-  height: 44px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--el-text-color-primary);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+.vb-brand strong {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
 }
-.vb-side__item:focus-visible,
+.vb-brand small {
+  overflow: hidden;
+  color: var(--vb-muted);
+  font-family: var(--vb-font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vb-brand__close.vb-brand__close,
+.vb-head__burger.vb-head__burger {
+  flex: none;
+  width: 44px;
+  padding: 0;
+  font-size: 18px;
+}
 .vb-head__search:focus-visible,
 .vb-search button:focus-visible {
   outline: 2px solid var(--el-color-primary);
   outline-offset: 2px;
-}
-.vb-side__item:hover:not(.is-disabled) {
-  background: var(--el-fill-color-light);
-}
-.vb-side__item.is-active {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
-  font-weight: 600;
-}
-.vb-side__item.is-disabled {
-  color: var(--el-text-color-placeholder);
-  cursor: default;
 }
 .vb-main {
   display: flex;
@@ -473,8 +386,10 @@ const activePath = computed(() => route.path)
   min-width: 0;
 }
 .vb-head {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
+  flex: none;
   gap: 16px;
   /* 64 при отступах 0 20 — в артборде шапка ровно такая; у нас она была 82,
      потому что поле поиска переносилось в две строки. */
@@ -483,7 +398,7 @@ const activePath = computed(() => route.path)
   border-bottom: 1px solid var(--el-border-color-light);
   background: var(--el-bg-color);
 }
-.vb-head__burger {
+.vb-head .vb-head__burger {
   display: none;
 }
 .vb-head__device {
@@ -492,13 +407,16 @@ const activePath = computed(() => route.path)
   min-width: 0;
 }
 .vb-head__device strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .vb-head__device small {
   color: var(--el-text-color-secondary);
-  font-family: var(--el-font-family-mono, monospace);
+  font-family: var(--vb-font-mono);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -509,6 +427,7 @@ const activePath = computed(() => route.path)
   gap: 10px;
   flex: 1 1 420px;
   max-width: 420px;
+  margin-inline: auto;
   /* Одна строка, 40 в высоту, на фоне поверхности — как в артборде. Раньше
      подпись и подсказка переносились, поле вырастало до 57 и тянуло за собой
      всю шапку. */
@@ -521,22 +440,28 @@ const activePath = computed(() => route.path)
   white-space: nowrap;
   cursor: text;
 }
+.vb-head__search-ico {
+  flex: none;
+  font-size: 18px;
+}
 .vb-head__search > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .vb-head__search kbd {
   margin-left: auto;
-  padding: 1px 6px;
-  border: 1px solid var(--el-border-color);
+  padding: 2px 7px;
+  border: 1px solid var(--vb-border-strong);
   border-radius: 4px;
+  background: var(--vb-surface);
   font-size: 12px;
 }
 .vb-head__fresh {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--el-text-color-secondary);
+  font-size: 12px;
   white-space: nowrap;
 }
 .vb-head__fresh.is-stale {
@@ -551,13 +476,20 @@ const activePath = computed(() => route.path)
 .vb-dot.is-down {
   background: var(--el-color-warning);
 }
-.vb-head__lang {
-  cursor: pointer;
-  white-space: nowrap;
+/* A strip across the screen under the header, not a card in the content. */
+.vb-banner.vb-banner {
+  padding: 10px 20px;
+  border-width: 0 0 1px;
+  border-radius: 0;
 }
-.vb-banner {
-  margin: 12px 20px 0;
-  width: auto;
+.vb-banner :deep(.el-alert__content) {
+  flex-flow: row wrap;
+  column-gap: 6px;
+}
+.vb-banner :deep(.el-alert__title),
+.vb-banner :deep(.el-alert__description) {
+  margin: 0;
+  font-size: 13px;
 }
 .vb-content {
   flex: 1;
@@ -574,7 +506,8 @@ const activePath = computed(() => route.path)
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 10px 12px;
+  min-height: 44px;
+  padding: 8px 12px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -589,6 +522,10 @@ const activePath = computed(() => route.path)
   color: var(--el-text-color-placeholder);
   cursor: default;
 }
+.vb-search__ico {
+  font-size: 18px;
+  color: var(--vb-muted);
+}
 .vb-search small {
   color: var(--el-text-color-secondary);
 }
@@ -596,46 +533,20 @@ const activePath = computed(() => route.path)
   padding: 14px 12px;
   color: var(--el-text-color-secondary);
 }
-.vb-head__wide-only {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .vb-drawer__foot {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 12px 0;
-  margin-top: 12px;
-  border-top: 1px solid var(--el-border-color-lighter);
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--vb-border);
 }
 @media (width <= 900px) {
-  .vb-side {
+  .vb-side,
+  .vb-head__prefs {
     display: none;
   }
-  .vb-head__wide-only {
-    display: none;
-  }
-  .vb-head__burger {
+  .vb-head .vb-head__burger {
     display: inline-flex;
   }
-  .vb-head__search span {
-    display: none;
-  }
-  .vb-head__fresh {
-    font-size: 12px;
-  }
-  .vb-content {
-    padding: 14px;
-  }
-}
-/* A phone (artboard Shell-360): the search is a button with an icon, the
-   router's name keeps the rest of the line. Before, the search field kept its
-   width and its "Ctrl + K", and squeezed the name under it. */
-.vb-head__search-ico {
-  display: none;
-}
-@media (width <= 700px) {
   .vb-head {
     gap: 8px;
     padding: 0 12px;
@@ -643,15 +554,92 @@ const activePath = computed(() => route.path)
   .vb-head__device {
     flex: 1 1 auto;
   }
+  /* The search is a button here: its keys on a tablet, its mark on a phone. */
   .vb-head__search {
-    flex: 0 0 auto;
-    width: auto;
+    flex: none;
+    justify-content: center;
+    min-width: 44px;
+    height: 44px;
+    margin: 0;
+    border-color: var(--vb-border-strong);
+    background: var(--vb-surface);
+    color: var(--vb-text);
+    cursor: pointer;
   }
+  .vb-head__search span,
+  .vb-head__search-ico {
+    display: none;
+  }
+  .vb-head__search kbd {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font-family: inherit;
+    font-size: 14px;
+  }
+  .vb-head__fresh {
+    order: 1;
+  }
+  .vb-head__search {
+    order: 2;
+  }
+  .vb-content {
+    padding: 14px;
+  }
+  .vb-shell.is-menu :deep(.vb-applybar) {
+    z-index: 9000;
+  }
+}
+/* A phone (artboard Shell-360): the time of the data under the router's name,
+   the search is its mark. */
+@media (width <= 700px) {
+  .vb-head {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 0 8px;
+    height: 56px;
+  }
+  .vb-head__burger,
+  .vb-head__search {
+    grid-row: 1 / span 2;
+  }
+  .vb-head__search {
+    grid-column: 3;
+    padding: 0;
+  }
+  .vb-head__device {
+    align-self: end;
+  }
+  .vb-head__fresh {
+    grid-row: 2;
+    grid-column: 2;
+    align-self: start;
+  }
+  .vb-head__device small,
   .vb-head__search kbd {
     display: none;
   }
-  .vb-head__search-ico {
+  .vb-head__search .vb-head__search-ico {
     display: inline-flex;
   }
+}
+</style>
+
+<style>
+/* The drawer is drawn outside the shell's own element. */
+.el-drawer.vb-drawer {
+  height: calc(100% - var(--vb-bar, 0px));
+}
+.el-drawer.vb-drawer .el-drawer__body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.el-drawer.vb-drawer .vb-brand {
+  flex: none;
+  padding: 0 12px;
+}
+.el-drawer.vb-drawer .vb-nav {
+  flex: 1 0 auto;
 }
 </style>
