@@ -143,11 +143,16 @@ func TestExitIsPendingUntilTheFirstAnswer(t *testing.T) {
 // when the answer arrives after the switch.
 func TestSwitchingTheTunnelForgetsTheExit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		exit, delay := testThrough, time.Duration(0)
+		type answer struct {
+			ip    string
+			delay time.Duration
+		}
+		var exit atomic.Pointer[answer]
+		exit.Store(&answer{ip: testThrough})
 		sys, v := metered(t, func() string { return testDirect }, func() string {
-			ip := exit
-			time.Sleep(delay)
-			return ip
+			reply := exit.Load()
+			time.Sleep(reply.delay)
+			return reply.ip
 		})
 		if got := info(t, sys); got.EgressIP != testThrough {
 			t.Fatalf("egress = %q", got.EgressIP)
@@ -155,11 +160,12 @@ func TestSwitchingTheTunnelForgetsTheExit(t *testing.T) {
 		id := v.up
 
 		// An attempt starts through the first tunnel and ends after the switch.
-		delay = 6 * time.Second
+		const delay = 6 * time.Second
+		exit.Store(&answer{ip: testThrough, delay: delay})
 		time.Sleep(20 * time.Second)
 		info(t, sys)
 		time.Sleep(time.Second)
-		exit = "203.0.113.99"
+		exit.Store(&answer{ip: "203.0.113.99", delay: delay})
 		if err := v.Deactivate(id); err != nil {
 			t.Fatal(err)
 		}
@@ -532,10 +538,11 @@ func TestAServerIsNotBlamedWhenTheInternetReturns(t *testing.T) {
 	for _, hang := range []time.Duration{0, 3 * egressPerSite} {
 		for outage := 180 * time.Second; outage < 240*time.Second; outage += time.Second {
 			synctest.Test(t, func(t *testing.T) {
-				online := true
+				var online atomic.Bool
+				online.Store(true)
 				ask := func(ip string) func() string {
 					return func() string {
-						if !online {
+						if !online.Load() {
 							time.Sleep(hang)
 							return ""
 						}
@@ -545,9 +552,9 @@ func TestAServerIsNotBlamedWhenTheInternetReturns(t *testing.T) {
 				sys, _ := metered(t, ask(testDirect), ask(testThrough))
 				go func() {
 					time.Sleep(10 * time.Second)
-					online = false
+					online.Store(false)
 					time.Sleep(outage)
-					online = true
+					online.Store(true)
 				}()
 				for start := time.Now(); time.Since(start) < outage+time.Minute; time.Sleep(3 * time.Second) {
 					if got := info(t, sys); got.EgressCheck == core.EgressFailed {
