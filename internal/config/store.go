@@ -76,7 +76,18 @@ func (s *Store) Save(d *Document) error {
 		return fmt.Errorf("config: mkdir %s: %w", dir, err)
 	}
 
-	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
+	pattern := ".config-*.tmp"
+	if managedDirectory(dir) {
+		lock, err := tempLock(dir, nil)
+		if err != nil {
+			// Keep saves working even when the lock itself is unavailable.
+			// Startup never sweeps this alternate namespace.
+			pattern = ".config-unlocked-*.tmp"
+		} else {
+			defer lock.Close()
+		}
+	}
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return fmt.Errorf("config: temp file: %w", err)
 	}
@@ -114,8 +125,7 @@ var fileLocks sync.Map // path -> *sync.Mutex
 // other Update on the same file in between. If change returns an error,
 // nothing is written.
 func (s *Store) Update(change func(*Document) error) error {
-	l, _ := fileLocks.LoadOrStore(s.path, &sync.Mutex{})
-	mu := l.(*sync.Mutex)
+	mu := s.mutex()
 	mu.Lock()
 	defer mu.Unlock()
 	d, err := s.Load()

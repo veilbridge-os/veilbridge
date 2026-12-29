@@ -138,6 +138,9 @@ func main() {
 		return
 	}
 
+	if !*demo {
+		store.CleanupTemps()
+	}
 	doc, err := store.Load()
 	if err != nil {
 		log.Fatalf("load config: %v", err)
