@@ -257,6 +257,10 @@ printf finished > finished
 				write("draft", "")
 				hit("committed")
 			case "changes":
+				// The interactive commit also inspects the draft before writing it.
+				if phase == "intent" && action != "now" {
+					return []byte("wireless.edit=1"), nil
+				}
 				if phase == "snapshot" && action == "now" {
 					return nil, nil
 				}

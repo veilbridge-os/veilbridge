@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 // Server wires the core managers (for operations) and the config store (for
 // auth + backup/restore) into a Huma API mounted on a net/http mux.
 type Server struct {
+	drain    func()
 	adapter  core.Adapter
 	draftKey [32]byte
 	store    *config.Store
@@ -135,7 +138,39 @@ func (s *Server) mountUI() {
 
 // Handler returns the http.Handler serving the API (mount the embedded UI on
 // the same mux in cmd/veilbridged).
-func (s *Server) Handler() http.Handler { return s.mux }
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && (r.URL.Path == "/api/v1/apply" || r.URL.Path == "/api/v1/apply/confirm") {
+			w.Header().Set("Connection", "close")
+		}
+		s.mux.ServeHTTP(w, r)
+	})
+}
+
+type acceptedAt struct{}
+
+// ConfigureHTTP runs before Serve. Timestamp accepts without acquiring
+// the transaction lock. Keep early requests out of the browser's idle pool.
+func (s *Server) ConfigureHTTP(h *http.Server) {
+	h.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
+		return context.WithValue(ctx, acceptedAt{}, time.Now())
+	}
+	var mu sync.Mutex
+	var until time.Time
+	s.drain = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		h.SetKeepAlivesEnabled(false)
+		until = time.Now().Add(core.ConfirmGrace)
+		time.AfterFunc(core.ConfirmGrace, func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if !time.Now().Before(until) {
+				h.SetKeepAlivesEnabled(true)
+			}
+		})
+	}
+}
 
 // Mux exposes the underlying mux so the daemon can add the embedded UI routes.
 func (s *Server) Mux() *http.ServeMux { return s.mux }
@@ -637,6 +672,9 @@ func (s *Server) applyConfig(_ context.Context, in *ApplyTxInput) (*ApplyStateOu
 
 	check := s.reviewCheck(in.Body.DraftVersion)
 	st, err := s.apply.ApplyChecked(timeout, check)
+	if err == nil && s.drain != nil {
+		s.drain()
+	}
 	var conflict *DraftConflict
 	out := &ApplyStateOutput{Body: st}
 	switch {
@@ -658,9 +696,12 @@ func (s *Server) applyConfig(_ context.Context, in *ApplyTxInput) (*ApplyStateOu
 	}
 }
 
-func (s *Server) confirmApply(_ context.Context, in *ApplyConfirmInput) (*ApplyStateOutput, error) {
-	st, err := s.apply.Confirm(in.Body.Token)
+func (s *Server) confirmApply(ctx context.Context, in *ApplyConfirmInput) (*ApplyStateOutput, error) {
+	accepted, _ := ctx.Value(acceptedAt{}).(time.Time)
+	st, err := s.apply.ConfirmFrom(in.Body.Token, accepted)
 	switch {
+	case errors.Is(err, core.ErrEarlyConnection):
+		return nil, huma.Error412PreconditionFailed(err.Error())
 	case errors.Is(err, core.ErrWritesBlocked):
 		return nil, blockedError()
 	case err == nil:

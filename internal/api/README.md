@@ -34,3 +34,15 @@ Files:
   password hash, so changing the password invalidates outstanding tokens.
 
 Tested end-to-end over httptest against the mock adapter (`internal/core/mock`).
+
+For interactive changes, wait three seconds after POST /apply, then open a
+fresh TCP connection for POST /apply/confirm. A 412 leaves rollback armed.
+Retry on a new connection only if the same operation is still pending and
+the user requested confirmation. Never infer rejection from a lost reply.
+The grace period counts towards the requested window. Windows of three
+seconds or less may expire before confirmation is possible. Under heavy load, the previous LAN address may remain reachable for more than three seconds.
+
+Install Server.ConfigureHTTP before serving. ConnContext timestamps acceptance,
+so queued connections may appear newer. Behind a reverse proxy the test covers
+only its upstream connection. A successful fw4 reload does not prove that the
+kernel accepted every rule.

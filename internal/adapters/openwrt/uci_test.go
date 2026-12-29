@@ -271,3 +271,17 @@ func storedFixture(t *testing.T, u *uciApplier) core.Snapshot {
 	}
 	return snap
 }
+
+func TestInteractiveFirewallReload(t *testing.T) {
+	for _, draft := range []string{"network.lan.proto='static'", "-firewall.@rule[1]", "firewall.r=rule"} {
+		f := newFakeRunner()
+		u := newTestApplier(t, f)
+		f.out["uci changes"] = []byte(draft)
+		if err := u.CommitForConfirmation(); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.calls[len(f.calls)-1] == fw4Program+" reload"; got != strings.Contains(draft, "firewall.") {
+			t.Fatal(f.calls)
+		}
+	}
+}

@@ -469,13 +469,37 @@ async function discardDraft(event: MouseEvent) {
   }
 }
 
+// Only an explicit rejection is safe to retry. A lost reply is ambiguous.
+let retried = ''
+let cancelRetry = false
+onUnmounted(() => {
+  cancelRetry = true
+})
+
 async function confirm() {
   const token = applyState.value?.token
-  if (!token) return
+  if (!token || confirming.value) return
+  cancelRetry = false
   confirming.value = true
   confirmFailed.value = false
   try {
-    await api.confirmApply(token)
+    try {
+      await api.confirmApply(token)
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 412) || retried === token) throw e
+      retried = token
+      await new Promise((resolve) => window.setTimeout(resolve, 3200))
+      if (cancelRetry || expired.value || applyState.value?.token !== token) return
+      const current = await api.applyState()
+      if (
+        cancelRetry ||
+        expired.value ||
+        current.token !== token ||
+        applyState.value?.token !== token
+      )
+        return
+      await api.confirmApply(token)
+    }
     await refreshApply()
   } catch (e) {
     // A confirmation that did not arrive is not the same as a rejected one:
@@ -488,6 +512,7 @@ async function confirm() {
 }
 
 async function revertNow() {
+  cancelRetry = true
   try {
     await api.revertApply()
   } catch {

@@ -728,3 +728,35 @@ func TestReviewCheckPrecedesSnapshotAndJournalUnderLock(t *testing.T) {
 		t.Fatal("stale review mutated the transaction")
 	}
 }
+
+func TestOnlyLateConnectionCanConfirmCurrentOperation(t *testing.T) {
+	c, timers := newTestCoordinator(&fakeApplier{})
+	st, err := c.Apply(30 * time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cutoff := c.now().Add(ConfirmGrace)
+	for _, accepted := range []time.Time{{}, c.now().Add(-time.Minute), cutoff.Add(-time.Nanosecond)} {
+		if _, err = c.ConfirmFrom(st.Token, accepted); !errors.Is(err, ErrEarlyConnection) || last(timers).stopped {
+			t.Fatal("old connection touched watchdog")
+		}
+	}
+	if _, err = c.ConfirmFrom("wrong", time.Time{}); !errors.Is(err, ErrWrongToken) {
+		t.Fatal(err)
+	}
+	if _, err = c.ConfirmFrom(st.Token, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	c.now = func() time.Time { return cutoff }
+	st, err = c.Apply(30 * time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.ConfirmFrom(st.Token, cutoff); !errors.Is(err, ErrEarlyConnection) {
+		t.Fatal(err)
+	}
+	last(timers).fn()
+	if c.State().Phase != PhaseReverted {
+		t.Fatal("rollback lost")
+	}
+}

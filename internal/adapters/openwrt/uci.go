@@ -280,6 +280,27 @@ func (u *uciApplier) CheckDraftEmpty() error {
 	return nil
 }
 
+// CommitForConfirmation waits for fw4 when this draft touches the
+// firewall. reload_config alone only schedules its procd trigger.
+func (u *uciApplier) CommitForConfirmation() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	changes, err := u.run(ctx, "uci", "changes")
+	if err != nil {
+		return err
+	}
+	if err = u.Commit(); err != nil {
+		return err
+	}
+	for _, pkg := range stagedPackages(string(changes)) {
+		if pkg == "firewall" {
+			_, err = u.run(ctx, fw4Program, "reload")
+			return err
+		}
+	}
+	return nil
+}
+
 // Commit makes the staged uci changes live and tells the services to reload.
 func (u *uciApplier) Commit() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

@@ -3,7 +3,9 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 )
 
 // applyState mirrors core.ApplyState for assertions over the wire. Decoding
@@ -59,6 +61,12 @@ func TestConfirmClosesTheTransaction(t *testing.T) {
 
 	st := decodeState(t, do(t, http.MethodPost, base+"/apply", token, map[string]int{}))
 	resp := do(t, http.MethodPost, base+"/apply/confirm", token, map[string]string{"token": st.Token})
+	if resp.StatusCode != 412 || !resp.Close || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/problem+json") {
+		t.Fatalf("early confirm: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+	time.Sleep(3100 * time.Millisecond)
+	resp = do(t, http.MethodPost, base+"/apply/confirm", token, map[string]string{"token": st.Token})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("confirm = %d, want 200", resp.StatusCode)
 	}

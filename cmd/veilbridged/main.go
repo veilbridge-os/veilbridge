@@ -219,6 +219,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 	}
+	srv.ConfigureHTTP(httpSrv)
 	httpSrv.RegisterOnShutdown(cancelRequests)
 
 	// Graceful shutdown on SIGINT/SIGTERM.

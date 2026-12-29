@@ -33,7 +33,9 @@ func setup(t *testing.T) (*httptest.Server, string) {
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
+	ts := httptest.NewUnstartedServer(srv.Handler())
+	srv.ConfigureHTTP(ts.Config)
+	ts.Start()
 	t.Cleanup(ts.Close)
 	return ts, ts.URL + "/api/v1"
 }

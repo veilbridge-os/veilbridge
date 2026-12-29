@@ -379,7 +379,11 @@ func (c *ApplyCoordinator) apply(timeout time.Duration, check, stage func() erro
 			return c.stateLocked(), err
 		}
 	}
-	if err := c.applier.Commit(); err != nil {
+	commit := c.applier.Commit
+	if interactive, ok := c.applier.(interface{ CommitForConfirmation() error }); stage == nil && ok {
+		commit = interactive.CommitForConfirmation
+	}
+	if err := commit(); err != nil {
 		return c.failedApplyLocked()
 	}
 	if stage != nil {
@@ -459,7 +463,7 @@ func (c *ApplyCoordinator) undoLocked(reason string) error {
 }
 
 // A forced emergency restore can supersede the watchdog while it sleeps.
-func (c *ApplyCoordinator) resolve(token, reason string) (ApplyState, error) {
+func (c *ApplyCoordinator) resolve(token, reason string, accepted ...time.Time) (ApplyState, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.phase != PhaseAwaitingConfirm {
@@ -486,6 +490,13 @@ func (c *ApplyCoordinator) resolve(token, reason string) (ApplyState, error) {
 	if err != nil {
 		err = c.blocked("journal")
 	} else if reason == "confirm" {
+		if !c.now().Before(c.deadline) {
+			return c.stateLocked(), ErrNoApplyInFlight
+		}
+		// The deadline and window belong to the same transaction, under mu.
+		if len(accepted) > 0 && accepted[0].Before(c.deadline.Add(ConfirmGrace-c.window)) {
+			return c.stateLocked(), ErrEarlyConnection
+		}
 		err = c.finishLocked(PhaseConfirmed, "")
 		if errors.Is(err, ErrUncertain) {
 			err = c.blocked("uncertain")
@@ -494,6 +505,14 @@ func (c *ApplyCoordinator) resolve(token, reason string) (ApplyState, error) {
 		err = c.undoLocked(reason)
 	}
 	return c.stateLocked(), err
+}
+
+const ConfirmGrace = 3 * time.Second
+
+var ErrEarlyConnection = errors.New("wait 3 seconds, open a new connection and retry confirmation before the deadline")
+
+func (c *ApplyCoordinator) ConfirmFrom(token string, accepted time.Time) (ApplyState, error) {
+	return c.resolve(token, "confirm", accepted)
 }
 
 func (c *ApplyCoordinator) Confirm(token string) (ApplyState, error) {
