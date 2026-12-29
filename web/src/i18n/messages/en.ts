@@ -1491,7 +1491,8 @@ const en = {
     intentHint_tunnel:
       'For example, services of your workplace that only let in the address of "{name}".',
     intent_all: 'The whole internet through the VPN',
-    intentHint_all: 'IPv4 and IPv6 for all devices. Exceptions "directly" stay in place.',
+    intentHint_all:
+      'IPv4 and IPv6 for all devices. Exceptions "directly" stay in place. If your device asks the router to look up site addresses, those requests may go through your provider, outside the VPN.',
     intent_direct: 'Leave a network direct',
     intentHint_direct: 'An exception from a wide rule: a bank, public services, local sites.',
     intentNeedsConn: 'Needs a connection: add one on the "{screen}" screen.',
