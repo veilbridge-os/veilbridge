@@ -128,8 +128,7 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   stops before you save. A field above the list answers where traffic to an
   address or a site name goes, and which rule decides it; with no rules yet,
   the screen shows the three steps to the first one. Rules apply at once.
-  "The whole internet" covers IPv4 only for now; domain rules stay listed and
-  wait for the domain filter.
+  Domain rules stay listed and wait for the domain filter.
 - **What each routing rule does now, and where an address goes, in the API**
   (#47, for the rules screen): `GET /api/v1/routes/status` gives every rule
   its state as the router has it: through the connection, directly, refused
@@ -154,6 +153,21 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   field, like the addresses it keeps to itself: traffic to it is not routed.
 
 ### Changed
+- **"The whole internet through the VPN" now covers IPv4 and IPv6.** On
+  the Rules screen, choosing it adds both rules together. An existing
+  IPv4 rule stays as it is until you choose this option again. Then only
+  the missing rule is added. Direct exceptions and existing notes stay
+  in place. If a default rule conflicts, nothing changes. You can edit
+  each rule separately. Deleting either one of a pair asks you to remove
+  both, even if you added them separately.
+  If the profile has no IPv6 address or no IPv6 networks, the router
+  rejects IPv6 traffic covered by the tunnel rule instead of sending it
+  through your provider. IPv6-only sites will not open.
+- **Importing an AmneziaWG profile now keeps one IPv4 and one IPv6
+  address.** Import the profile again to pick up a second address that
+  an earlier version skipped. **If you roll back, saving any settings
+  in the older version removes the second address from every profile.**
+  After upgrading again, reimport each affected profile to get it back.
 - **The AmneziaWG kernel module is used when the router has it** (#71). It has
   to be loaded, match the running kernel and be the version this build was
   tested with, and the profile's settings have to be ones checked with the
@@ -242,6 +256,16 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   saw on a request sent past the tunnel, absent when nobody answered.
 
 ### Fixed
+- **An old connection to the panel can no longer confirm a network
+  change.** After applying, wait three seconds, reconnect at the new
+  address if it changed and press "Yes, the panel is up" before the
+  countdown ends. The panel retries once if the connection was too
+  early. Without confirmation the router restores the previous settings.
+  Under heavy load the old address may still work after three seconds.
+- On startup the panel cleans up temporary settings files left by an
+  interrupted save in its default directory.
+- Removing VeilBridge also removes its traffic counter table from the
+  firewall. Upgrades leave the table in place.
 - **The panel keeps trying to start after repeated crashes.** After the sixth
   crash in a row it used to stay down until someone started it by hand. It now
   tries again every five seconds, and the protection of the devices sent
@@ -256,7 +280,7 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   the system stopped it. On routers with 192-256 MB it now limits its own
   memory while the tunnel runs inside it. An explicit `GOMEMLIMIT` wins.
 - **A double tap on "Apply" no longer confirms the change.** On a phone "Yes,
-  still connected" came up where "Apply" had been, and the second tap took
+  the panel is up" came up where "Apply" had been, and the second tap took
   the automatic rollback away. The bar now takes no presses for a second after
   it changes, and each press it ignores starts that second again.
 - The local network screen wiped what was being typed every 15 seconds, showed
