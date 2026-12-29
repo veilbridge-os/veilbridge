@@ -56,6 +56,7 @@ if [ "${1:-remove}" != "upgrade" ]; then
 		ip $fam route del unreachable default table 148 >/dev/null 2>&1 || true
 	done
 	nft delete table inet veilbridge >/dev/null 2>&1 || true
+	nft delete table inet veilbridge_traffic >/dev/null 2>&1 || true
 fi
 
 exit 0
