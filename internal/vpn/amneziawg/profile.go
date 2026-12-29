@@ -191,7 +191,8 @@ func checkProfile(c vpn.NodeConfig) (profile, error) {
 	} else {
 		return profile{}, fmt.Errorf("invalid Endpoint")
 	}
-	if !validAddress(c.Address) {
+	if !validAddress(c.Address) || c.OtherAddress != "" && (!validAddress(c.OtherAddress) ||
+		strings.Contains(c.Address, ":") == strings.Contains(c.OtherAddress, ":")) {
 		return profile{}, fmt.Errorf("invalid Address")
 	}
 	for _, s := range c.DNS {

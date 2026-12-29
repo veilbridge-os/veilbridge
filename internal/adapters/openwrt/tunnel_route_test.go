@@ -905,3 +905,15 @@ func TestTunnelRouterVerify(t *testing.T) {
 		t.Error("an empty IPv6 refusing table verified")
 	}
 }
+
+func TestNoSupportedTunnelNetworks(t *testing.T) {
+	r, f := newTestRouter(true)
+	if err := r.Up("awg0", []string{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range f.calls {
+		if strings.Contains(call, "route replace default dev") {
+			t.Error("installed a route without a local address")
+		}
+	}
+}

@@ -73,7 +73,8 @@ func (b RuleBody) toRule(id string) core.RouteRule {
 }
 
 type RuleInput struct {
-	Body RuleBody
+	Whole string `query:"whole" enum:"set,remove" doc:"Change both tunnel defaults together. Use subnet, value all and target tunnel."`
+	Body  RuleBody
 }
 
 type RuleIDInput struct {

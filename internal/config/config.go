@@ -27,7 +27,8 @@ type NodeSecret struct {
 	// PresharedKey is optional (base64).
 	PresharedKey string `json:"presharedKey,omitempty"`
 	// Address is the tunnel-internal address, e.g. "10.8.1.2/32".
-	Address string `json:"address"`
+	Address      string `json:"address"`
+	OtherAddress string `json:"otherAddress,omitempty"`
 	// DNS servers to use while the tunnel is up.
 	DNS []string `json:"dns,omitempty"`
 	// AllowedIPs routed into the tunnel (e.g. "0.0.0.0/0").

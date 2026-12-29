@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"strconv"
@@ -28,6 +29,7 @@ import (
 // auth + backup/restore) into a Huma API mounted on a net/http mux.
 type Server struct {
 	drain    func()
+	routeMu  sync.Mutex
 	adapter  core.Adapter
 	draftKey [32]byte
 	store    *config.Store
@@ -603,18 +605,55 @@ func (s *Server) listRoutes(ctx context.Context, _ *struct{}) (*RoutesOutput, er
 }
 
 func (s *Server) addRoute(ctx context.Context, in *RuleInput) (*RuleOutput, error) {
+	s.routeMu.Lock()
+	defer s.routeMu.Unlock()
 	rules, err := s.adapter.Routing().ListRules()
 	if err != nil {
 		return nil, huma.Error500InternalServerError("list routes", err)
 	}
 	rule := in.Body.toRule(newRuleID(rules))
-	if err := s.adapter.Routing().SetRules(append(rules, rule)); err != nil {
+	if in.Whole == "" {
+		rules = append(rules, rule)
+	} else {
+		if rule.Kind != core.RuleSubnet || rule.Target != core.TargetTunnel || rule.Value != "all" {
+			return nil, huma.Error400BadRequest("expected both tunnel defaults")
+		}
+		for _, network := range []string{"0.0.0.0/0", "::/0"} {
+			found := -1
+			for i, r := range rules {
+				p, err := netip.ParsePrefix(strings.TrimSpace(r.Value))
+				if r.Kind != core.RuleSubnet || err != nil || p.Masked().String() != network {
+					continue
+				}
+				if r.Target != core.TargetTunnel || found >= 0 {
+					return nil, huma.Error409Conflict("conflicting default rules")
+				}
+				found = i
+			}
+			if in.Whole == "remove" {
+				if found < 0 {
+					return nil, huma.Error409Conflict("incomplete pair")
+				}
+				rule = rules[found]
+				rules = append(rules[:found], rules[found+1:]...)
+			} else if found < 0 {
+				rule = in.Body.toRule(newRuleID(rules))
+				rule.Value = network
+				rules = append(rules, rule)
+			} else {
+				rule = rules[found]
+			}
+		}
+	}
+	if err := s.adapter.Routing().SetRules(rules); err != nil {
 		return nil, huma.Error400BadRequest("add route", err)
 	}
 	return &RuleOutput{Body: rule}, nil
 }
 
 func (s *Server) updateRoute(ctx context.Context, in *RuleIDInput) (*RuleOutput, error) {
+	s.routeMu.Lock()
+	defer s.routeMu.Unlock()
 	rules, err := s.adapter.Routing().ListRules()
 	if err != nil {
 		return nil, huma.Error500InternalServerError("list routes", err)
@@ -638,6 +677,8 @@ func (s *Server) updateRoute(ctx context.Context, in *RuleIDInput) (*RuleOutput,
 }
 
 func (s *Server) deleteRoute(ctx context.Context, in *NodeIDInput) (*struct{}, error) {
+	s.routeMu.Lock()
+	defer s.routeMu.Unlock()
 	rules, err := s.adapter.Routing().ListRules()
 	if err != nil {
 		return nil, huma.Error500InternalServerError("list routes", err)
@@ -747,6 +788,8 @@ func (s *Server) RecoverPendingApply() (bool, error) {
 }
 
 func (s *Server) applyRoutes(ctx context.Context, _ *struct{}) (*ApplyOutput, error) {
+	s.routeMu.Lock()
+	defer s.routeMu.Unlock()
 	out := &ApplyOutput{}
 	if err := s.adapter.Routing().Apply(); err != nil {
 		if errors.Is(err, core.ErrFlowOffloading) {

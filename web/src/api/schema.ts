@@ -3884,7 +3884,10 @@ export interface operations {
     };
     addRoute: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Change both tunnel defaults together. Use subnet, value all and target tunnel. */
+                whole?: "set" | "remove";
+            };
             header?: never;
             path?: never;
             cookie?: never;

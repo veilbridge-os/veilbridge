@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { waitingRow } from '../src/lib/ruleRow.ts'
+import { defaultPair, waitingRow } from '../src/lib/ruleRow.ts'
 
 const NFT = 'nft: Could not process rule: No buffer space available'
 
@@ -47,4 +47,25 @@ test('the service words are the ones the backend sends', () => {
   const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8')
   assert.match(read('internal/core/rules.go'), /"flow-offloading"/)
   assert.match(read('internal/adapters/openwrt/boot.go'), /"routing-protection-active"/)
+})
+
+test('only two unambiguous tunnel defaults can be removed together', () => {
+  const v4 = { id: 'a', kind: 'subnet', value: '192.0.2.1/0', target: 'tunnel' }
+  const v6 = { ...v4, id: 'b', value: ' 2001:db8::1/0 ' }
+  const exception = { ...v6, id: 'c', value: '2001:db8::/32', target: 'direct' }
+  for (const extra of [v4, v6]) {
+    for (const target of ['direct', 'tunnel']) {
+      const row = { ...extra, id: 'd', target }
+      const rules = [v6, row, exception, v4]
+      assert.deepEqual(defaultPair(rules), [])
+      const remaining = rules.filter((r) => r.id !== row.id)
+      const pair = defaultPair(remaining)
+      assert.deepEqual(pair, ['b', 'a'])
+      assert.deepEqual(remaining.filter((r) => !pair.includes(r.id)), [exception])
+    }
+    assert.deepEqual(defaultPair([extra, exception]), [])
+    assert.deepEqual(defaultPair([extra, { ...extra, id: 'x' }]), [])
+  }
+  assert.deepEqual(defaultPair([v4, { ...v6, target: 'direct' }]), [])
+  assert.deepEqual(defaultPair([v4, v6, { ...v4, kind: 'domain' }]), ['a', 'b'])
 })

@@ -256,7 +256,7 @@ func TestCompatibilityWarnings(t *testing.T) {
 	raw := awgtest.Profile(t, "S3=\nS4=\nTable=auto\nListenPort=51820\nMTU=1380\nFutureOption=hidden\n", "")
 	text := "# Name = Sample\n" + strings.Replace(string(raw), "192.0.2.2/32", "192.0.2.2/32, 2001:db8::1/128", 1)
 	n, s, err := Parse("", []byte(text))
-	if err != nil || n.Name != "Sample" || len(n.Warnings) != 4 || strings.Contains(strings.Join(n.Warnings, " "), "hidden") || s.MTU != 1380 {
+	if err != nil || n.Name != "Sample" || len(n.Warnings) != 3 || s.OtherAddress != "2001:db8::1/128" || strings.Contains(strings.Join(n.Warnings, " "), "hidden") || s.MTU != 1380 {
 		t.Fatal("profile name or warnings lost")
 	}
 	if fallback, _, err := Parse("", raw); err != nil || fallback.Name != fallback.Endpoint {

@@ -50,10 +50,6 @@ func (e *netstackEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) erro
 		return fmt.Errorf("amneziawg: engine already up (call Down first)")
 	}
 
-	localAddr, err := parseAddrOnly(cfg.Address)
-	if err != nil {
-		return fmt.Errorf("amneziawg: invalid tunnel address")
-	}
 	engineMemory().change(1)
 	defer func() {
 		if e.dev == nil {
@@ -62,7 +58,7 @@ func (e *netstackEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) erro
 	}()
 	dns := parseAddrs(cfg.DNS)
 
-	tunDev, tnet, err := netstack.CreateNetTUN([]netip.Addr{localAddr}, dns, tunnelMTU(cfg))
+	tunDev, tnet, err := netstack.CreateNetTUN(localAddresses(cfg), dns, tunnelMTU(cfg))
 	if err != nil {
 		return fmt.Errorf("amneziawg: create netstack tun: %w", err)
 	}
@@ -260,6 +256,16 @@ func parseAddrOnly(cidrOrAddr string) (netip.Addr, error) {
 		s = s[:i]
 	}
 	return netip.ParseAddr(strings.TrimSpace(s))
+}
+
+// Both engines validate the profile before creating their stacks.
+func localAddresses(cfg vpn.NodeConfig) []netip.Addr {
+	first, _ := parseAddrOnly(cfg.Address)
+	if cfg.OtherAddress == "" {
+		return []netip.Addr{first}
+	}
+	other, _ := parseAddrOnly(cfg.OtherAddress)
+	return []netip.Addr{first, other}
 }
 
 func parseAddrs(list []string) []netip.Addr {

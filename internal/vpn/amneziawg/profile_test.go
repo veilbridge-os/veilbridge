@@ -335,3 +335,40 @@ func TestLegacyOptionsStayOnGo(t *testing.T) {
 		t.Fatal("invalid primary address accepted")
 	}
 }
+
+func TestAddressFamilies(t *testing.T) {
+	const v4, v6 = "192.0.2.1/32", "2001:db8::1/128"
+	for _, tc := range []struct {
+		list, first, other string
+		ignored            bool
+	}{
+		{v4, v4, "", false},
+		{v6, v6, "", false},
+		{v6 + ", " + v4, v6, v4, false},
+		{v4 + ", " + v6, v4, v6, false},
+		{"bad," + v6 + ",2001:db8::2," + v4, v6, v4, true},
+		{v4 + ",192.0.2.2,bad," + v6, v4, v6, true},
+		{v4 + ",bad", v4, "", true},
+	} {
+		n, s, err := Parse("", []byte(strings.Replace(synthetic(""), v4, tc.list, 1)))
+		if err != nil || s.Address != tc.first || s.OtherAddress != tc.other || (len(n.Warnings) > 0) != tc.ignored {
+			t.Errorf("unexpected selection for %q", tc.list)
+			continue
+		}
+		c := ToNodeConfig(n.Endpoint, s)
+		c.IgnoredOptions = len(n.Warnings) > 0
+		b, reason, err := PrepareAWG(c)
+		clear(b)
+		if err != nil || (reason != "") != tc.ignored {
+			t.Error("unexpected module decision")
+		}
+		cmds := AddressCommands(c, "awg0")
+		if (len(cmds) == 2) != (tc.other != "") || cmds[0][2] != tc.first || len(cmds) > 1 && cmds[1][2] != tc.other || len(localAddresses(c)) != len(cmds) {
+			t.Error("inconsistent addresses")
+		}
+		for _, bad := range []string{tc.first, "invalid", "::/0", "::ffff:192.0.2.3", "2001:db8::1/129"} {
+			c.OtherAddress = bad
+			invalid(t, c)
+		}
+	}
+}

@@ -52,11 +52,6 @@ func (e *kernelEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error 
 		return fmt.Errorf("amneziawg: kernel engine already up (call Down first)")
 	}
 
-	local, err := parseAddrOnly(cfg.Address)
-	if err != nil {
-		return fmt.Errorf("amneziawg: invalid tunnel address")
-	}
-
 	if _, err := net.InterfaceByName(e.name); err == nil {
 		return fmt.Errorf("tunnel interface already in use")
 	}
@@ -76,7 +71,7 @@ func (e *kernelEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error 
 		return fmt.Errorf("unexpected tunnel interface")
 	}
 
-	probe, network, err := awgnetstack.CreateNetTUN([]netip.Addr{local}, nil, tunnelMTU(cfg))
+	probe, network, err := awgnetstack.CreateNetTUN(localAddresses(cfg), nil, tunnelMTU(cfg))
 	if err != nil {
 		tunDev.Close()
 		return err
@@ -135,15 +130,29 @@ func (e *kernelEngine) UpContext(ctx context.Context, cfg vpn.NodeConfig) error 
 // OS adapter owns (D-73, D-82). Writing them into the main table took the
 // table away from netifd and made marked traffic follow the uplink (#47).
 func (e *kernelEngine) configureLink(cfg vpn.NodeConfig) error {
-	args := []string{"addr", "add", cfg.Address, "dev", e.name}
-	// BusyBox ip lacks noprefixroute. Host addresses need no prefix route.
-	if p, err := netip.ParsePrefix(cfg.Address); err == nil && p.Bits() != p.Addr().BitLen() {
-		args = append(args, "noprefixroute")
-	}
-	if err := ipCmd(args...); err != nil {
-		return err
+	for _, args := range AddressCommands(cfg, e.name) {
+		if err := ipCmd(args...); err != nil {
+			return err
+		}
 	}
 	return ipCmd("link", "set", "up", "dev", e.name)
+}
+
+// AddressCommands configures both engines from a validated profile.
+func AddressCommands(cfg vpn.NodeConfig, dev string) [][]string {
+	var commands [][]string
+	for _, addr := range []string{cfg.Address, cfg.OtherAddress} {
+		if addr == "" {
+			continue
+		}
+		args := []string{"addr", "add", addr, "dev", dev}
+		// BusyBox ip lacks noprefixroute. Host addresses need no prefix route.
+		if p, err := netip.ParsePrefix(addr); err == nil && p.Bits() != p.Addr().BitLen() {
+			args = append(args, "noprefixroute")
+		}
+		commands = append(commands, args)
+	}
+	return commands
 }
 
 func (e *kernelEngine) Down() error {

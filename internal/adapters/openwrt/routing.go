@@ -113,12 +113,10 @@ func (m *routingManager) SetRules(rules []core.RouteRule) error {
 	if _, err := g.Render(rules); err != nil {
 		return err
 	}
-	doc, err := m.store.Load()
-	if err != nil {
-		return err
-	}
-	doc.Routes = rules
-	return m.store.Save(doc)
+	return m.store.Update(func(doc *config.Document) error {
+		doc.Routes = rules
+		return nil
+	})
 }
 
 func (m *routingManager) Apply() error   { return m.install(false) }

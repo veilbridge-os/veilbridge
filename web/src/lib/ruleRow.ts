@@ -36,3 +36,11 @@ export function waitingRow(reason: string, protection: boolean, shown: string): 
     apply: true,
   }
 }
+
+// The server masks subnet addresses. Any valid /0 is a default for its family.
+export function defaultPair(rules: { id: string; kind: string; target: string; value: string }[]) {
+  const defaults = rules.filter((r) => r.kind === 'subnet' && /\/0+$/.test(r.value.trim()))
+  const [a, b] = defaults
+  if (!a || !b || defaults.length !== 2 || a.target !== 'tunnel' || b.target !== 'tunnel') return []
+  return a.value.includes(':') !== b.value.includes(':') ? [a.id, b.id] : []
+}

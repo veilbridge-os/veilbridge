@@ -32,7 +32,7 @@ import VbFailed from '@/components/VbFailed.vue'
 import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
 import { offloadingError } from '@/lib/egress'
-import { waitingRow } from '@/lib/ruleRow'
+import { defaultPair, waitingRow } from '@/lib/ruleRow'
 import { useLive } from '@/stores/live'
 
 const { t, locale } = useI18n()
@@ -251,6 +251,8 @@ function viewOf(r: RuleStatus): RowView {
       else if (r.reason === 'noConnection') {
         v.why = t('routes.whyNoConn')
         v.action = 'vpn'
+      } else if (r.reason === 'outsideConnection' && /:[^/]*\/0+$/.test(r.value.trim())) {
+        v.why = t(paired(r) ? 'routes.noIPv6' : 'routes.noIPv6Single')
       } else if (r.reason === 'outsideConnection') {
         v.why = nets.length
           ? t('routes.whyOutside', { name: connName.value, nets: list(nets) })
@@ -345,9 +347,14 @@ async function applyNow() {
   }
 }
 
+const pair = computed(() => defaultPair(rules.value))
+const paired = (r: RuleStatus) => pair.value.includes(r.id)
+
 async function remove(r: RuleStatus) {
+  const both = paired(r)
+  const question = both ? t('routes.removeBoth') : t('routes.confirmDelete', { value: r.value })
   try {
-    await ElMessageBox.confirm(t('routes.confirmDelete', { value: r.value }), t('routes.delete'), {
+    await ElMessageBox.confirm(question, t('routes.delete'), {
       confirmButtonText: t('routes.delete'),
       cancelButtonText: t('routes.cancel'),
       type: 'warning',
@@ -358,11 +365,13 @@ async function remove(r: RuleStatus) {
   working.value = `del:${r.id}`
   actionError.value = ''
   try {
-    await api.deleteRoute(r.id)
+    if (both) await api.whole('remove')
+    else await api.deleteRoute(r.id)
     // A deleted rule acts until the set is applied: apply at once.
     await api.applyRoutes()
   } catch (e) {
-    actionError.value = words(e)
+    actionError.value =
+      both && e instanceof ApiError && e.status === 409 ? t('routes.conflict') : words(e)
   } finally {
     await load()
     working.value = ''
@@ -581,6 +590,7 @@ async function save() {
   saving.value = true
   try {
     if (form.id) await api.updateRoute(form.id, body)
+    else if (form.intent === 'all') await api.whole('set', body.note)
     else await api.addRoute(body)
   } catch (e) {
     // A refused network is said at its field, the router's words under ours;
@@ -591,6 +601,9 @@ async function save() {
     if (atField) {
       fieldError.value = t('routes.errRefused')
       fieldTech.value = words(e)
+    } else if (e instanceof ApiError && e.status === 409) {
+      saveError.value = t('routes.conflict')
+      await load()
     } else saveError.value = words(e)
     saving.value = false
     return
@@ -928,6 +941,7 @@ async function checkRow(r: RuleStatus, target?: string) {
                 </span>
                 <span class="vb-rr__net" role="cell">
                   <span class="vb-mono vb-rr__dest">{{ r.value }}</span>
+                  <span v-if="paired(r)" class="vb-rr__zn">{{ t('routes.intent_all') }}</span>
                   <span v-if="r.kind === 'domain'" class="vb-rr__zn">{{ t('routes.domainMark') }}</span>
                 </span>
                 <span class="vb-rr__to" role="cell">
@@ -1041,7 +1055,7 @@ async function checkRow(r: RuleStatus, target?: string) {
         </el-form-item>
 
         <el-form-item v-if="form.intent === 'all' && !form.id" :label="t('routes.nets')">
-          <el-tag type="info" class="vb-mono">{{ form.value }}</el-tag>
+          <el-tag type="info" class="vb-mono">0.0.0.0/0, ::/0</el-tag>
           <div class="vb-rr__hint vb-rr__under">{{ t('routes.allHint') }}</div>
         </el-form-item>
         <VbField v-else :label="t('routes.net')" :error="fieldSaid">
@@ -1058,7 +1072,7 @@ async function checkRow(r: RuleStatus, target?: string) {
         </VbField>
 
         <el-alert
-          v-if="wide"
+          v-if="wide && form.intent !== 'all'"
           type="error"
           :closable="false"
           show-icon
@@ -1066,6 +1080,8 @@ async function checkRow(r: RuleStatus, target?: string) {
         >
           <p class="vb-rr__alertp">{{ t(wide6 ? 'routes.proofAll6' : 'routes.proofAll') }}</p>
         </el-alert>
+        <el-alert
+          v-else-if="form.intent === 'all'" type="error" :closable="false" show-icon :title="t('routes.proofBoth')" />
         <el-alert
           v-else-if="form.target === 'tunnel'"
           type="info"
@@ -1095,7 +1111,7 @@ async function checkRow(r: RuleStatus, target?: string) {
         <div class="vb-rr__dlgfoot">
           <el-button :disabled="saving" @click="closeDialog">{{ t('routes.cancel') }}</el-button>
           <el-button :type="wide ? 'danger' : 'primary'" :loading="saving" @click="save">
-            {{ wide ? t(wide6 ? 'routes.saveAll6' : 'routes.saveAll', { name: connName }) : t('routes.save') }}
+            {{ wide ? t('routes.saveAll', { name: connName }) : t('routes.save') }}
           </el-button>
         </div>
       </template>

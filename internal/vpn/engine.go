@@ -25,7 +25,8 @@ type NodeConfig struct {
 	// Endpoint is the server host:port (e.g. "203.0.113.10:443").
 	Endpoint string
 	// Address is the tunnel-internal address, e.g. "10.8.1.2/32".
-	Address string
+	Address      string
+	OtherAddress string `json:",omitempty"`
 	// DNS servers advertised by the tunnel.
 	DNS []string
 	// AllowedIPs routed into the tunnel.

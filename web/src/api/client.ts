@@ -183,6 +183,13 @@ export const api = {
 
   listRoutes: () => request<RouteRule[]>('GET', '/routes'),
   addRoute: (r: Omit<RouteRule, 'id'>) => request<RouteRule>('POST', '/routes', r),
+  whole: (action: 'set' | 'remove', note?: string) =>
+    request<RouteRule>('POST', `/routes?whole=${action}`, {
+      kind: 'subnet',
+      value: 'all',
+      target: 'tunnel',
+      note,
+    }),
   updateRoute: (id: string, r: RuleBody) => request<RouteRule>('PUT', `/routes/${id}`, r),
   deleteRoute: (id: string) => request<void>('DELETE', `/routes/${id}`),
   // What every rule does right now, as the device's routing answers it, and

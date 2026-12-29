@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 
 	"sync"
 	"sync/atomic"
@@ -337,7 +338,21 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 			_ = next.Down()
 		}
 	}()
-	rollback, err := m.routeCandidate(next, cfg.AllowedIPs)
+	// Leave unsupported families to the unreachable table. A non-nil
+	// empty slice means no routes, unlike an omitted AllowedIPs.
+	allowed := cfg.AllowedIPs
+	if cfg.OtherAddress == "" {
+		allowed = []string{}
+		if len(cfg.AllowedIPs) == 0 {
+			cfg.AllowedIPs = []string{"0.0.0.0/0", "::/0"}
+		}
+		for _, prefix := range cfg.AllowedIPs {
+			if strings.Contains(prefix, ":") == strings.Contains(cfg.Address, ":") {
+				allowed = append(allowed, prefix)
+			}
+		}
+	}
+	rollback, err := m.routeCandidate(next, allowed)
 	if err != nil {
 		return err
 	}
@@ -365,7 +380,7 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 	if _, ok := next.(interface{ Present() bool }); ok {
 		go m.watchLink(next)
 	}
-	m.upNets = connectionNetworks(next, cfg.AllowedIPs)
+	m.upNets = connectionNetworks(next, allowed)
 	committed = true
 	if switching {
 		_ = previous.Down()
@@ -708,7 +723,7 @@ func connectionNetworks(engine vpn.Engine, allowed []string) []string {
 	if _, ok := engine.(vpn.InterfaceEngine); !ok {
 		return nil
 	}
-	if len(allowed) == 0 {
+	if allowed == nil {
 		allowed = []string{"0.0.0.0/0", "::/0"}
 	}
 	prefixes, _ := tunnelPrefixes(allowed)

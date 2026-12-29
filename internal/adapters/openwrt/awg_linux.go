@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -317,16 +316,14 @@ func (e *moduleEngine) UpContext(ctx context.Context, c vpn.NodeConfig) error {
 	if _, err = invoke(ctx, record, "awg", "setconf", e.name, "/proc/self/fd/3"); err != nil {
 		return errModuleConfig
 	}
-	addr := []string{"addr", "add", c.Address, "dev", e.name}
-	if p, err := netip.ParsePrefix(c.Address); err == nil && p.Bits() != p.Addr().BitLen() {
-		addr = append(addr, "noprefixroute")
+	for _, args := range amneziawg.AddressCommands(c, e.name) {
+		if _, err = invoke(ctx, nil, "ip", args...); err != nil {
+			return err
+		}
 	}
 	mtu := c.MTU
 	if mtu == 0 {
 		mtu = 1420
-	}
-	if _, err = invoke(ctx, nil, "ip", addr...); err != nil {
-		return err
 	}
 	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {

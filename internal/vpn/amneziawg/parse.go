@@ -137,13 +137,18 @@ func Parse(name string, raw []byte) (core.Node, config.NodeSecret, error) {
 			case "privatekey":
 				sec.PrivateKey = val
 			case "address":
-				addresses := splitCSV(val)
-				if len(addresses) == 0 || !validAddress(addresses[0]) {
-					return core.Node{}, config.NodeSecret{}, fmt.Errorf("invalid Address")
-				}
-				sec.Address = addresses[0]
-				if len(addresses) > 1 {
-					warnings = append(warnings, "Address")
+				for _, raw := range strings.Split(val, ",") {
+					addr := strings.TrimSpace(raw)
+					switch {
+					case !validAddress(addr):
+						warnings = append(warnings, "Address")
+					case sec.Address == "":
+						sec.Address = addr
+					case sec.OtherAddress == "" && strings.Contains(addr, ":") != strings.Contains(sec.Address, ":"):
+						sec.OtherAddress = addr
+					default:
+						warnings = append(warnings, "Address")
+					}
 				}
 			case "dns":
 				if val != "" {
@@ -271,6 +276,7 @@ func ToNodeConfig(endpoint string, sec config.NodeSecret) vpn.NodeConfig {
 		PresharedKey:             sec.PresharedKey,
 		Endpoint:                 endpoint,
 		Address:                  sec.Address,
+		OtherAddress:             sec.OtherAddress,
 		DNS:                      sec.DNS,
 		AllowedIPs:               sec.AllowedIPs,
 		PersistentKeepalive:      sec.PersistentKeepalive,

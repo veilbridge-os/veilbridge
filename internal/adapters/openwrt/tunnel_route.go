@@ -329,7 +329,7 @@ func (r *tunnelRouter) Replace(dev string, allowed []string) error {
 }
 
 func (r *tunnelRouter) replaceLocked(dev string, allowed []string) error {
-	if len(allowed) == 0 {
+	if allowed == nil {
 		allowed = []string{"0.0.0.0/0", "::/0"}
 	}
 	prefixes, errs := tunnelPrefixes(allowed)

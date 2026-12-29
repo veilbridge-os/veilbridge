@@ -1491,8 +1491,7 @@ const en = {
     intentHint_tunnel:
       'For example, services of your workplace that only let in the address of "{name}".',
     intent_all: 'The whole internet through the VPN',
-    intentHint_all:
-      'Every site for every device at home, over IPv4. Sites over IPv6 keep going as they do now. Exceptions "directly" can be kept.',
+    intentHint_all: 'IPv4 and IPv6 for all devices. Exceptions "directly" stay in place.',
     intent_direct: 'Leave a network direct',
     intentHint_direct: 'An exception from a wide rule: a bank, public services, local sites.',
     intentNeedsConn: 'Needs a connection: add one on the "{screen}" screen.',
@@ -1503,24 +1502,32 @@ const en = {
       'A network address with a prefix length: 10.20.0.0/16 is the addresses 10.20.0.0–10.20.255.255. One address goes without a prefix.',
     netHintCheck:
       'If you only know the site\'s name, type it into "Where traffic to an address goes" on the screen: it shows the address.',
-    allHint:
-      'The whole internet over IPv4. The network is filled in; there is no need to change it.',
+    allHint: 'If one rule already exists, only the missing rule will be added.',
     note: 'Note',
     noteHint: 'For yourself: what this network is.',
     proofDownTitle:
       'If "{name}" stops working, traffic to this network will be blocked, not sent directly — so your address is not exposed.',
     proofDown: 'A backup exit will come with the list of exits.',
-    proofAllTitle: 'The whole IPv4 internet of every device will go through "{name}".',
+    proofAllTitle: 'IPv4 traffic for this network will go through “{name}”.',
     proofAll:
-      'If the connection stops, nobody on the network has internet over IPv4 until it is back or you delete the rule. The panel stays reachable. The rule does not cover IPv6: if your provider gives IPv6, sites reached over it go directly.',
-    proofAll6Title: 'The whole IPv6 internet of every device will go through "{name}".',
+      'If the tunnel stops, the router will block IPv4 traffic for this network. Exceptions "directly" stay in place. This rule leaves IPv6 routes unchanged.',
+    proofAll6Title: 'IPv6 traffic for this network will go through “{name}”.',
     proofAll6:
-      'If the connection stops, or does not carry IPv6, no site is reached over IPv6 until it is back or you delete the rule. The rule does not cover IPv4.',
+      'If the tunnel stops or cannot carry IPv6, the router will block IPv6 traffic for this network. Exceptions "directly" stay in place. This rule leaves IPv4 routes unchanged.',
     proofException:
       'An exception from the rule {rule}: traffic to these addresses will go directly through the provider.',
     save: 'Save and apply',
-    saveAll: 'Yes, the whole internet through "{name}"',
-    saveAll6: 'Yes, the whole IPv6 internet through "{name}"',
+    saveAll: 'Yes, through “{name}”',
+    conflict:
+      'Rules changed or another rule covers the same network. Check the IPv4 and IPv6 rules.',
+    noIPv6Single:
+      'The profile has no IPv6 address or networks, so the router rejects this traffic at once.',
+    noIPv6:
+      'The profile has no IPv6 address or networks, so the router rejects this traffic at once. Sites that also have IPv4 keep working.',
+    proofBoth:
+      'If the tunnel stops, the devices have no internet except for exceptions "directly". The panel stays reachable. If the profile has no IPv6, sites available only over IPv6 will not open.',
+    removeBoth:
+      'Delete the "whole internet" rules for IPv4 and IPv6? The traffic they sent into the tunnel will go directly through the provider.',
     errEmpty: 'Type a network or an address.',
     errPrefix4: 'This is not a network: the prefix length is from 0 to 32.',
     errPrefix6: 'This is not a network: the prefix length is from 0 to 128.',

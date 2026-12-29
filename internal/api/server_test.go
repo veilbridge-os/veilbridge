@@ -2,13 +2,20 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/veilbridge-os/veilbridge/internal/core"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/veilbridge-os/veilbridge/internal/api"
 	"github.com/veilbridge-os/veilbridge/internal/config"
@@ -578,5 +585,167 @@ func TestCancelAttemptRequiresSessionAndExactID(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatal("stale cancellation accepted")
+	}
+}
+
+func TestWholeInternet(t *testing.T) {
+	_, base := setup(t)
+	token := login(t, base)
+	url := base + "/routes"
+	rule := func(value, target string) map[string]string {
+		return map[string]string{"kind": "subnet", "value": value, "target": target, "note": "keep"}
+	}
+	call := func(method, path string, body any, want int) {
+		t.Helper()
+		resp := do(t, method, url+path, token, body)
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s %s got %d, want %d", method, path, resp.StatusCode, want)
+		}
+	}
+	list := func() []core.RouteRule {
+		resp := do(t, "GET", url, token, nil)
+		defer resp.Body.Close()
+		var rules []core.RouteRule
+		if err := json.NewDecoder(resp.Body).Decode(&rules); err != nil {
+			t.Fatal(err)
+		}
+		return rules
+	}
+	pair := rule("all", "tunnel")
+	pair["note"] = "new"
+	call("POST", "", rule("2001:db8::/32", "direct"), 201)
+	call("POST", "", rule("::/0", "direct"), 201)
+	before := list()
+	call("POST", "?whole=set", pair, 409)
+	if !slices.Equal(before, list()) {
+		t.Fatal("second family conflict changed the draft")
+	}
+	call("PUT", "/"+before[1].ID, rule("::/0", "tunnel"), 200)
+	before = list()
+	call("POST", "?whole=set", pair, 201)
+	after := list()
+	if len(after) != 3 || !slices.Equal(after[:2], before) || after[2].Value != "0.0.0.0/0" || after[2].Note != "new" {
+		t.Fatal("existing notes, rules or IDs changed")
+	}
+	call("POST", "?whole=set", pair, 201)
+	if !slices.Equal(after, list()) {
+		t.Fatal("duplicate pair")
+	}
+	call("DELETE", "/"+after[1].ID, nil, 204)
+	before = list()
+	call("POST", "?whole=remove", pair, 409)
+	if !slices.Equal(before, list()) {
+		t.Fatal("stale removal deleted the remaining half")
+	}
+	call("POST", "?whole=set", pair, 201)
+	call("POST", "?whole=remove", pair, 201)
+	if !slices.Equal(before[:1], list()) {
+		t.Fatal("lost direct exception")
+	}
+	call("POST", "?whole=set", rule("all", "direct"), 400)
+	call("POST", "?whole=invalid", pair, 422)
+	for i := range 10 {
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, action := range []string{"", "?whole=set", "?whole=set"} {
+			wg.Go(func() {
+				<-start
+				body := pair
+				if action == "" {
+					body = rule(fmt.Sprintf("192.0.2.%d/32", i+1), "direct")
+				}
+				call("POST", action, body, 201)
+			})
+		}
+		close(start)
+		wg.Wait()
+		if len(list()) != i+4 {
+			t.Fatal("concurrent edit lost or duplicated")
+		}
+		call("POST", "?whole=remove", pair, 201)
+	}
+}
+
+// A lost response cannot expose half of a pair, even when the client
+// cancels after validation but before the only write returns.
+type pairAdapter struct {
+	core.Adapter
+	manager *pairManager
+}
+
+func (a pairAdapter) Routing() core.RoutingManager { return a.manager }
+
+type pairManager struct {
+	core.RoutingManager
+	entered chan int
+	finish  chan error
+}
+
+func (m *pairManager) SetRules(rules []core.RouteRule) error {
+	m.entered <- len(rules)
+	if err := <-m.finish; err != nil {
+		return err
+	}
+	return m.RoutingManager.SetRules(rules)
+}
+func TestWholeWriteFailureAndDisconnect(t *testing.T) {
+	adapter := mock.NewAdapter()
+	m := &pairManager{adapter.Routing(), make(chan int, 1), make(chan error, 1)}
+	store := config.NewStore(filepath.Join(t.TempDir(), "state"))
+	doc := config.Default()
+	if doc.SetPassword(testPassword) != nil || store.Save(doc) != nil {
+		t.Fatal("setup failed")
+	}
+	s, err := api.New(pairAdapter{adapter, m}, store, api.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	base := ts.URL + "/api/v1"
+	token := login(t, base)
+	for _, fail := range []bool{true, false} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		req, _ := http.NewRequestWithContext(ctx, "POST", base+"/routes?whole=set", strings.NewReader(`{"kind":"subnet","value":"all","target":"tunnel"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		done := make(chan int, 1)
+		go func() {
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				done <- 0
+				return
+			}
+			resp.Body.Close()
+			done <- resp.StatusCode
+		}()
+		select {
+		case n := <-m.entered:
+			if n != 2 {
+				t.Error("partial write")
+			}
+		case <-ctx.Done():
+			cancel()
+			t.Fatal("no write")
+		}
+		if fail {
+			m.finish <- errors.New("write refused")
+			if <-done != 400 {
+				t.Error("storage failure not reported")
+			}
+		} else {
+			cancel()
+			if <-done != 0 {
+				t.Error("response was not interrupted")
+			}
+			m.finish <- nil
+			ts.Close()
+		}
+		cancel()
+		rows, _ := m.ListRules()
+		if fail && len(rows) != 0 || !fail && len(rows) != 2 {
+			t.Fatal("wrong state after interrupted operation")
+		}
 	}
 }

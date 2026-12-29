@@ -3719,6 +3719,17 @@ paths:
         - routes
     post:
       operationId: addRoute
+      parameters:
+        - description: Change both tunnel defaults together. Use subnet, value all and target tunnel.
+          explode: false
+          in: query
+          name: whole
+          schema:
+            description: Change both tunnel defaults together. Use subnet, value all and target tunnel.
+            enum:
+              - set
+              - remove
+            type: string
       requestBody:
         content:
           application/json:
