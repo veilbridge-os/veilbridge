@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError, api, type NodeWithStatus } from '@/api/client'
 
@@ -99,6 +99,11 @@ function choose(row: NodeWithStatus) {
   version = pair.value.version
   choice.value = row
 }
+const confirmation = ref<HTMLElement>()
+async function revealTrial() {
+  await nextTick()
+  confirmation.value?.scrollIntoView()
+}
 const feedback = ref<HTMLElement>()
 function reveal(key: string, old: string) {
   if (key && key !== 'pair.switching' && old !== 'pair.rollback') feedback.value?.scrollIntoView()
@@ -125,6 +130,8 @@ async function submit(action: 'apply' | 'main' | 'second' | 'keep' | 'undo') {
         ? { token: session.token }
         : { target }
   await session.send({ action, ...command }, decision ? pair.value.version : version)
+  if (!decision && action !== 'apply' && (session.token || session.message === 'pair.rollback'))
+    void revealTrial()
   await refresh()
 }
 
@@ -233,7 +240,7 @@ function state(row: NodeWithStatus) {
 }
 
 onMounted(() => {
-  refresh()
+  refresh().then(revealTrial)
   timer = setInterval(() => {
     if (
       choice.value ||
@@ -273,7 +280,7 @@ onUnmounted(() => {
   <p v-if="session.pending" role="status">{{ t('pair.switching') }}</p>
   <p ref="feedback" style="scroll-margin-top:80px" v-if="(!loading && session.stale) || (session.message && session.message !== 'pair.rollback')" role="alert">{{ t(session.message === 'pair.unknown' ? session.message : session.stale ? 'pair.stale' : session.message) }}</p>
   <p v-if="pair.fault === 'routing fault' && !session.pending" role="alert">{{ t('pair.unverified') }}</p>
-  <article v-if="trial && !session.stale" class="trial">
+  <article ref="confirmation" style="scroll-margin-top:80px" v-if="trial && !session.stale" class="trial">
     <b>{{ named(previous) }} → {{ named(pair.live?.[trialIndex]) }}</b>
     <strong>{{ t(session.token ? 'pair.trial' : 'pair.rollback') }}</strong>
     <div v-if="session.token" class="actions">

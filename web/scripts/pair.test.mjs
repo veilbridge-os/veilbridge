@@ -377,3 +377,30 @@ test('Nodes reveals the outcome of each user attempt, never an ordinary refresh'
  assert.doesNotMatch(view.slice(view.indexOf('let revision =')),/then\(reveal\)|scrollIntoView/)
  assert.match(view,/ref="feedback"[^>]+scroll-margin-top:80px/)
 })
+
+test('trial reveal belongs to entry and user replacement, not polling or decisions',async()=>{
+ const {readFileSync}=await import('node:fs')
+ const {stripTypeScriptTypes}=await import('node:module')
+ const s=readFileSync('src/views/Nodes.vue','utf8')
+ const body=s.slice(s.indexOf('async function revealTrial'),s.indexOf('const feedback ='))+
+  s.slice(s.indexOf('async function submit('),s.indexOf('let revision ='))
+ let calls=0,ticks=0
+ const confirmation={value:{scrollIntoView:()=>calls++}}
+ const session={token:'trial',message:'',send:async()=>{}}
+ const submit=Function('confirmation','session','nextTick','choice','notice','pair','dual','selected','refresh','version',
+  stripTypeScriptTypes(body)+';return submit')(confirmation,session,async()=>ticks++,{}, {},{value:{version:'v'}},{value:true},{value:[]},async()=>{},'v')
+ for(const action of ['main','second'])await submit(action)
+ assert.equal(calls,2)
+ for(const action of ['apply','keep','undo'])await submit(action)
+ session.token=''
+ session.message='pair.failed'
+ await submit('main')
+ assert.equal(calls,2)
+ session.message='pair.rollback'
+ await submit('second')
+ assert.equal(calls,3)
+ assert.equal(ticks,3)
+ assert.match(s,/onMounted\(\(\) => \{\s*refresh\(\).then\(revealTrial\)/)
+ assert.doesNotMatch(s.slice(s.indexOf('timer = setInterval'),s.indexOf('onUnmounted(()')), /revealTrial/)
+ assert.match(s,/ref="confirmation"[^>]+scroll-margin-top:80px[^>]+trial && !session.stale/)
+})
