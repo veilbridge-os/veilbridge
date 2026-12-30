@@ -233,7 +233,8 @@ func (m *routingManager) fallback() (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	if e = m.loadState(appliedState{Ingress: names}, true); e != nil {
+	_, statErr := os.Lstat(m.path())
+	if e = m.loadPolicy(appliedState{Ingress: names}, routing.Generator{Emergency: true, ReplaceUnmarked: !errors.Is(statErr, os.ErrNotExist)}); e != nil {
 		return false, e
 	}
 	m.applied = nil

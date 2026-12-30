@@ -317,3 +317,52 @@ esac
 	}
 	check(r.Apply, true, 6)
 }
+
+func TestDamagedSnapshotMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name, live string
+		replace    bool
+	}{
+		{"empty", "table inet veilbridge {}", true},
+		{"unmarked", `comment "vb-123456"`, true},
+		{"other generation", `ct direction reply return comment "vb-0123456789abcdef01234567"`, false},
+		{"missing snapshot", "table inet veilbridge {}", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := policyFixture(t)
+			r.load = nil
+			dir := t.TempDir()
+			t.Setenv("LAB", dir)
+			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+			script := `#!/bin/sh
+cd "$LAB"
+case "$1" in
+ -t) cat live ;;
+ -f) cat >live ;;
+ *) exit 2 ;;
+esac
+`
+			if err := os.WriteFile(dir+"/nft", []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dir+"/live", []byte(tc.live), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(r.path(), r.path()+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name != "missing snapshot" {
+				if err := os.Mkdir(r.path(), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.repairTable(); err == nil {
+				t.Fatal("hidden error")
+			}
+			live, err := os.ReadFile(dir + "/live")
+			if err != nil || (string(live) != tc.live) != tc.replace || tc.replace && !bytes.Contains(live, []byte("drop")) {
+				t.Fatal("wrong fallback", err)
+			}
+		})
+	}
+}

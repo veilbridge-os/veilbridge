@@ -6,10 +6,13 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"github.com/veilbridge-os/veilbridge/internal/core"
 )
+
+var policyMarker = regexp.MustCompile(`comment "vb-[0-9a-f]{24}"`)
 
 // Apply renders rules and feeds the script to `nft -f -`. It is idempotent: the
 // script (via Render) deletes and recreates VeilBridge's table wholesale.
@@ -24,7 +27,7 @@ func (g Generator) Apply(ctx context.Context, rules []core.RouteRule) error {
 	if err != nil {
 		return err
 	}
-	if g.Emergency && live != "" {
+	if g.Emergency && live != "" && (!g.ReplaceUnmarked || policyMarker.MatchString(live)) {
 		return verify(script, []byte(live))
 	}
 	if g.Background && live != "" && verify(script, []byte(live)) == nil {
