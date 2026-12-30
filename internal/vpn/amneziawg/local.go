@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,7 +29,7 @@ table inet vb_local_%[1]s {
   iif != %[2]d return
   meta l4proto udp ct state established update @replies { ct id } counter return
   meta l4proto udp ct state established counter drop
-  ct state established,related return
+  ct state established,related return comment "vb-local-%[2]d"
   meta l4proto { icmp, ipv6-icmp } return
   counter drop
  }
@@ -56,7 +58,47 @@ func applyLocal(ctx context.Context, rules string) error {
 
 // ProtectLocal runs before the interface is brought up.
 func ProtectLocal(ctx context.Context, name string, index int) error {
-	return applyLocal(ctx, localRules(name, index))
+	rules := localRules(name, index)
+	if rules == "" {
+		return errors.New("invalid tunnel interface")
+	}
+	table := "vb_local_" + name
+	batch := "add table inet " + table + "\ndelete table inet " + table + "\n" + rules
+	localMu.Lock()
+	defer localMu.Unlock()
+	if err := applyLocal(ctx, batch); err != nil {
+		return err
+	}
+	liveLocal[name] = index
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			if !refreshLocal(name, index, table, batch) {
+				return
+			}
+		}
+	}()
+	return nil
+}
+
+var localMu sync.Mutex
+var liveLocal = map[string]int{}
+
+func refreshLocal(name string, index int, table, batch string) bool {
+	localMu.Lock()
+	defer localMu.Unlock()
+	dev, err := net.InterfaceByName(name)
+	if liveLocal[name] != index || err != nil || dev.Index != index {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "nft", "-t", "list", "table", "inet", table).Output()
+	if err != nil || !strings.Contains(string(out), fmt.Sprintf(`comment "vb-local-%d"`, index)) {
+		_ = applyLocal(ctx, batch)
+	}
+	return true
 }
 
 // ClearLocal runs after link removal, including recovery on daemon start.
@@ -64,11 +106,12 @@ func ClearLocal(name string) error {
 	if name != "awg0" && name != "vbawg1" {
 		return errors.New("invalid tunnel interface")
 	}
-	// Require our marker in the same transaction. An unrelated table
-	// with a colliding name must survive both startup and shutdown.
+	localMu.Lock()
+	defer localMu.Unlock()
+	delete(liveLocal, name)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	err := applyLocal(ctx, fmt.Sprintf("delete chain inet vb_local_%[1]s veilbridge_local_owner\ndelete table inet vb_local_%[1]s\n", name))
+	err := applyLocal(ctx, fmt.Sprintf("delete table inet vb_local_%s\n", name))
 	if err != nil {
 		tables, listErr := exec.CommandContext(ctx, "nft", "list", "tables").Output()
 		if listErr == nil && !strings.Contains("\n"+string(tables), "\ntable inet vb_local_"+name+"\n") {
