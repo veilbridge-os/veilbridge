@@ -1830,6 +1830,7 @@ export interface components {
             protection?: boolean;
             refusal?: string;
             rules: components["schemas"]["RuleStatus"][] | null;
+            /** @description Saved rules differ from the applied set. For a pair, compares the draft with the last committed snapshot only, not live routing or exit readiness. See /pair for slot state. */
             unapplied: boolean;
         };
         Sample: {

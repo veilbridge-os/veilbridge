@@ -117,19 +117,26 @@ for the release binaries and the [roadmap](#roadmap) for what is next.
 
 ### On `main`, for `v0.3`
 
-- **Subnet rules that really use the tunnel** — an address, a network or the
-  whole IPv4 internet through the connection, with exceptions that go direct.
-  If the connection is down, that traffic is refused, not sent out by the
-  provider. The rules hold from the start of boot, before the router forwards
-  anything. A rule acts as soon as you save it; if it could not be applied, the
-  previous rules stay, also after a reboot, until you apply again. Known
-  limits: IPv6 needs its own rule
-  ([#64](https://github.com/veilbridge-os/veilbridge/issues/64)), and new
-  tunnel rules are refused while flow offloading is on, because offloaded
-  traffic can bypass them
+- **Subnet rules that really use the tunnel**. Send an address, a network or
+  the whole internet through the connection, with exceptions that go direct.
+  "The whole internet through the VPN" adds rules for both IPv4 and IPv6.
+  An existing IPv4 rule stays in place. Choose that option again to add
+  the missing IPv6 rule.
+  If the connection is down, the router blocks traffic covered by its rules.
+  The rules hold from the start of boot, before the router forwards anything.
+  If the panel cannot confirm whether a change took effect, reload the
+  Rules screen and check the current rules before trying again.
+  The router refuses new tunnel rules while flow offloading is on, as
+  traffic can bypass the rules.
 - **Newer AmneziaWG profiles** — through 3.1. Connecting can be cancelled, a
   failed switch keeps the tunnel that works, and you can return to the previous
-  profile. One connection is active at a time
+  profile.
+- **Two AmneziaWG connections at once**. Choose a primary connection and
+  pin an address or network to the other one, for example to use an exit
+  in another country. If one tunnel stops answering, traffic assigned to
+  it is blocked. The other tunnel and direct exceptions keep working.
+  This requires the AmneziaWG kernel module. Rules match IP addresses
+  and networks. You cannot choose a connection by site name yet.
 - **AmneziaWG through the kernel module** — used when the router has a matching
   module; otherwise the tunnel runs inside the panel's process, with its memory
   limited on routers with 192-256 MB. The module is not in the package yet

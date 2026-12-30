@@ -315,6 +315,20 @@ func (m *routingManager) inPlace() (core.RoutingState, []string, bool) {
 		// place, and the checks below say whether it still is.
 		rs.ApplyErr = lastErr.Error()
 	}
+	if st.paired() {
+		rs.PairRules, rs.Applied = st.Rules, nil
+		rs.Err = "pair paths not verified; see /pair"
+		if m.vpn != nil {
+			a := Adapter{routing: m, vpn: m.vpn}
+			p, err := a.Pair(context.Background(), core.Pair{Action: "read"})
+			if err != nil || p.ActiveNodeID != st.ActiveNodeID || p.SecondNodeID != st.SecondNodeID {
+				rs.Err = "pair state unavailable or changing"
+			} else if p.Fault != "" || p.Action != "" {
+				rs.Err = strings.TrimSpace(p.Fault + " " + p.Action)
+			}
+		}
+		return rs, st.Ingress, emergency
+	}
 	if applied == nil {
 		return rs, st.Ingress, emergency
 	}

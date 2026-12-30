@@ -98,6 +98,7 @@ type RulesConnection struct {
 
 // RoutingState is what the device says about the rule set as a whole.
 type RoutingState struct {
+	PairRules []RouteRule // Non-nil for a committed pair, never used for path lookup.
 	// Applied is the rule set whose marks the device was last given; nil if
 	// none is known to be loaded.
 	Applied []RouteRule
@@ -162,7 +163,7 @@ type RulesStatus struct {
 	// Unapplied: the saved rules differ from the set in place (a rule was
 	// added, changed or deleted and not applied yet). A deleted rule is no
 	// longer listed but still acts until then.
-	Unapplied bool `json:"unapplied"`
+	Unapplied bool `json:"unapplied" doc:"Saved rules differ from the applied set. For a pair, compares the draft with the last committed snapshot only, not live routing or exit readiness. See /pair for slot state."`
 	// ApplyError is why the last apply failed; the set before it is still
 	// the one in place.
 	ApplyError string `json:"applyError,omitempty"`
@@ -175,6 +176,9 @@ type RulesStatus struct {
 func EvaluateRules(rules []RouteRule, conn RulesConnection, rs RoutingState, lookup PathLookup) RulesStatus {
 	out := RulesStatus{Connection: conn, Rules: make([]RuleStatus, 0, len(rules)), Refusal: rs.Refusal,
 		Error: rs.Err, Unapplied: !sameRules(rules, rs.Applied), ApplyError: rs.ApplyErr}
+	if rs.PairRules != nil {
+		out.Unapplied = !sameRules(rules, rs.PairRules)
+	}
 	saved := map[ruleKey]string{}
 	for _, r := range rules {
 		if _, ok := saved[keyOf(r)]; !ok {

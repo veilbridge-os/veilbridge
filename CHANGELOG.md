@@ -18,6 +18,19 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   See [routing recovery](docs/emergency-access.md#routing-protection-during-startup).
 
 ### Added
+- **Two AmneziaWG connections at the same time.** Choose a primary and
+  an additional connection. In Rules, pin an address or network to either
+  one or let it follow the primary. If one tunnel stops answering, the
+  router blocks traffic assigned to it. The other tunnel and direct
+  exceptions keep working. Both connections need the AmneziaWG kernel
+  module.
+  When you replace a connection in a pair, confirm the change or the
+  router restores the previous selection. Traffic through the connection
+  being replaced pauses, usually for about 7 seconds and sometimes for
+  more than 20.
+  **Before going back to an older version, select "Keep one connection"
+  on the Nodes screen. Choose which connection to keep, review its rules
+  and check that the remaining connection works.**
 - **Devices on the local network, in the API** (`GET /api/v1/devices`, #51) —
   one list from the DHCP leases, the neighbour table, the access points and
   the bridge: for each device its hardware address, the name it gave itself,
