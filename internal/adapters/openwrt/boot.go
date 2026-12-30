@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -52,7 +54,7 @@ func decodeSnapshot(b []byte) (appliedState, error) {
 	if json.Unmarshal(b, &env) != nil || env.State.Rules == nil || !bytes.Equal(encodeState(env.State), b) {
 		return appliedState{}, errors.New("damaged applied routing snapshot")
 	}
-	if _, err := (routing.Generator{Ingress: env.State.Ingress}).Render(env.State.Rules); err != nil {
+	if err := env.State.validate(); err != nil {
 		return appliedState{}, err
 	}
 	return env.State, nil
@@ -107,7 +109,7 @@ func (m *routingManager) readSnapshot() (appliedState, error) {
 	if json.Unmarshal(b, &st) != nil || st.Rules == nil {
 		return empty, errors.New("invalid legacy routing snapshot")
 	}
-	return st, nil
+	return st, core.SingleExitRules(st.Rules)
 }
 
 func (st appliedState) clients() []string {
@@ -139,7 +141,13 @@ func (m *routingManager) loadState(st appliedState, emergency bool) error {
 func (m *routingManager) loadPolicy(st appliedState, g routing.Generator) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if st.paired() {
+		return m.loadPair(st)
+	}
 	g.Ingress = st.Ingress
+	if err := core.SingleExitRules(st.Rules); err != nil {
+		return err
+	}
 	if m.load != nil {
 		return m.load(ctx, g, st.Rules)
 	}
@@ -156,10 +164,14 @@ func (e reloadFailure) Unwrap() error { return e.error }
 // Publish the snapshot before replacing the live table. A power cut sees
 // either complete generation. The marker covers both until the switch.
 func (m *routingManager) publish(st appliedState) error {
+	if !m.trial.TryLock() {
+		return core.ErrApplyInFlight
+	}
+	defer m.trial.Unlock()
 	if m.statePath == "" {
 		return m.loadState(st, false)
 	}
-	if _, e := (routing.Generator{Ingress: st.Ingress}).Render(st.Rules); e != nil {
+	if e := st.validate(); e != nil {
 		return e
 	}
 	old, e := os.ReadFile(m.path())
@@ -195,6 +207,11 @@ func (m *routingManager) publish(st appliedState) error {
 			return e
 		}
 	}
+	if m.stop != nil {
+		if e = m.stop(); e != nil {
+			return e
+		}
+	}
 	if e = m.loadState(st, false); e != nil {
 		if bytes.Equal(old, data) {
 			return reloadFailure{e, sha256.Sum256(data)}
@@ -226,6 +243,20 @@ var errGuardActive = errors.New("routing-protection-active")
 // A damaged snapshot is a routing fault. A network transaction only
 // needs to know whether the required fallback could actually be loaded.
 func (m *routingManager) fallback() (bool, error) {
+	// Preserve a running pair on a transient snapshot read failure.
+	if m.vpn != nil {
+		m.vpn.mu.Lock()
+		paired := m.vpn.pair != nil
+		m.vpn.mu.Unlock()
+		if paired {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, live, err := routing.Policy(ctx, "vb_pair", "")
+			if err == nil && strings.Contains(live, "chain veilbridge_owner {") && regexp.MustCompile(`comment "vb-[0-9a-f]{24}"`).MatchString(live) {
+				return true, nil
+			}
+		}
+	}
 	names, e := m.marker()
 	if errors.Is(e, errInvalidMarker) || errors.Is(e, os.ErrNotExist) || e == nil && len(names) == 0 {
 		return false, nil
@@ -280,7 +311,7 @@ func BootRouting(path string, release bool) error {
 	}
 	defer unlock()
 	if release {
-		return m.publish(appliedState{Rules: []core.RouteRule{}, Ingress: []string{"lo"}})
+		return m.release()
 	}
 	st, e := m.readSnapshot()
 	if e != nil {

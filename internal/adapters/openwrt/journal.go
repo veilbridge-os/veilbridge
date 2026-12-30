@@ -192,3 +192,30 @@ func (u *uciApplier) LoadSnapshot(id string) (core.Snapshot, error) {
 	}
 	return core.Snapshot{ID: id, Payload: payload}, nil
 }
+
+// Checked under Lock by both the daemon and the rescue command. The
+// kernel releases this reservation even if the trial process dies.
+func (j *applyJournal) trialLock(create bool) (*os.File, error) {
+	flags := syscall.O_NOFOLLOW
+	if create {
+		flags |= os.O_CREATE
+	}
+	f, err := os.OpenFile(j.path+".trial", flags, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, core.ErrApplyInFlight
+	}
+	return f, nil
+}
+
+func (j *applyJournal) TrialActive() bool {
+	f, err := j.trialLock(false)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	f.Close()
+	return false
+}

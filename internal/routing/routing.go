@@ -55,6 +55,9 @@ type Generator struct {
 // work in M6). The script always starts by deleting any existing table so a
 // re-apply fully replaces prior state.
 func (g Generator) Render(rules []core.RouteRule) (string, error) {
+	if err := core.SingleExitRules(rules); err != nil {
+		return "", err
+	}
 	tunnelV4, tunnelV6, directV4, directV6, domains, err := classify(rules)
 	if err != nil {
 		return "", err

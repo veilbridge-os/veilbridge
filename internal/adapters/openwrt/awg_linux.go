@@ -126,13 +126,10 @@ func privateDir() bool {
 
 // CleanupModules is also called by the uninstall hook with the daemon stopped.
 func CleanupModules() error {
-	if err := removeModules(); err != nil {
-		return err
-	}
-	return errors.Join(amneziawg.ClearLocal("awg0"), amneziawg.ClearLocal("vbawg1"))
+	return errors.Join(removeModules(), amneziawg.ClearLocal("awg0"), amneziawg.ClearLocal("vbawg1"))
 }
 
-func removeModules() error {
+func removeModules() (failure error) {
 	if !privateDir() {
 		return nil
 	}
@@ -149,11 +146,9 @@ func removeModules() error {
 		if len(fields) == 3 {
 			o.index = fields[2]
 		}
-		if err := o.remove(); err != nil {
-			return err
-		}
+		failure = errors.Join(failure, o.remove())
 	}
-	return nil
+	return failure
 }
 
 func (o *ownership) create(ctx context.Context) error {

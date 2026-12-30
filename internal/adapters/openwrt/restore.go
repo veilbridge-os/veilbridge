@@ -119,6 +119,9 @@ func (e *emergency) lockedRestore(opts RestoreOptions) error {
 		return err
 	}
 	defer unlock()
+	if !opts.List && e.journal.TrialActive() {
+		return core.ErrApplyInFlight
+	}
 	raw, readErr := e.journal.read()
 	if readErr != nil && !opts.List {
 		return readErr

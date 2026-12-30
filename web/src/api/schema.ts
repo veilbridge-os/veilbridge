@@ -677,6 +677,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read tunnel policy and slot state */
+        get: operations["readPair"];
+        put?: never;
+        /** Change policy or probe a route. After 409 reload GET /pair before deciding. outcome_unknown may have committed. */
+        post: operations["pair"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/routes": {
         parameters: {
             query?: never;
@@ -1511,6 +1529,7 @@ export interface components {
             fallback?: string;
             /** Format: int64 */
             handshakeAgeSec: number;
+            ipv6Unavailable?: boolean;
             lastError?: string;
             nodeId: string;
             previousId?: string;
@@ -1523,6 +1542,45 @@ export interface components {
         NodeWithStatus: {
             node: components["schemas"]["Node"];
             status?: components["schemas"]["NodeStatus"];
+        };
+        Pair: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/Pair.json
+             */
+            readonly $schema?: string;
+            action?: string;
+            activeNodeID?: string;
+            draft?: components["schemas"]["RouteRule"][] | null;
+            fault?: string;
+            /** @description Installed profiles by slot, not proof of reachability. */
+            live?: string[] | null;
+            probe?: components["schemas"]["RouteProbe"];
+            /** @description Per slot: unknown until detected unavailable. A route is not an end-to-end test. */
+            reachability?: string[] | null;
+            rules?: components["schemas"]["RouteRule"][] | null;
+            secondNodeID?: string;
+            target?: string;
+            token?: string;
+            version?: string;
+        };
+        PairRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/PairRequest.json
+             */
+            readonly $schema?: string;
+            /** @enum {string} */
+            action: "apply" | "draft" | "main" | "second" | "keep" | "undo" | "probe";
+            activeNodeID?: string;
+            removedRuleIDs?: string[] | null;
+            rules?: components["schemas"]["RouteRule"][] | null;
+            secondNodeID?: string;
+            target?: string;
+            token?: string;
+            version: string;
         };
         PathProbe: {
             /**
@@ -1676,6 +1734,7 @@ export interface components {
              * @example /api/v1/schemas/RouteRule.json
              */
             readonly $schema?: string;
+            exitNodeID?: string;
             id: string;
             kind: string;
             note?: string;
@@ -1734,6 +1793,7 @@ export interface components {
             via: "connection" | "direct" | "blocked";
         };
         RuleStatus: {
+            exitNodeID?: string;
             id: string;
             kind: string;
             note?: string;
@@ -3840,6 +3900,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NodeStatus"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    readPair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pair"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    pair: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pair"];
                 };
             };
             /** @description Error */

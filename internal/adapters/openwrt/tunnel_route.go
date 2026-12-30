@@ -222,8 +222,10 @@ func (r *tunnelRouter) Verify() error {
 // the tunnel then refuses rather than leaks until the next attempt.
 func (r *tunnelRouter) rebuild(f string, want [][]string) []error {
 	marked := routing.TunnelMark + "/" + routing.TunnelMark
-	if _, err := r.ip(f, "route", "replace", "unreachable", "default", "table", refuseTable); err != nil {
-		return []error{err}
+	if !r.refuseInPlace(f) {
+		if _, err := r.ip(f, "route", "add", "unreachable", "default", "table", refuseTable); err != nil {
+			return []error{err}
+		}
 	}
 	// A hold left by an earlier attempt may be the only refusal there is;
 	// keep it rather than open a gap by replacing it.
@@ -234,9 +236,11 @@ func (r *tunnelRouter) rebuild(f string, want [][]string) []error {
 	}
 	var errs []error
 	for _, w := range want {
-		r.deleteAll(f, w[0])
-	}
-	for _, w := range want {
+		if r.hasRule(f, w[0], strings.Join(w[1:], " ")) {
+			continue
+		} else if out, err := r.ip(f, "rule", "show"); err != nil || holdsPriority(string(out), w[0]) {
+			return []error{errPairConflict}
+		}
 		if _, err := r.ip(append(append([]string{f, "rule", "add"}, w[1:]...), "priority", w[0])...); err != nil {
 			errs = append(errs, err)
 		}
@@ -260,7 +264,12 @@ func (r *tunnelRouter) release(f string) error {
 	if !holdsPriority(string(out), prioHold) {
 		return nil
 	}
-	r.deleteAll(f, prioHold)
+	if !r.hasRule(f, prioHold, "fwmark 0x40000000/0x40000000 lookup 148") {
+		return errPairConflict
+	}
+	if _, err = r.ip(f, "rule", "del", "priority", prioHold, "fwmark", "0x40000000/0x40000000", "lookup", refuseTable); err != nil {
+		return err
+	}
 	out, err = r.ip(f, "rule", "show")
 	if err != nil {
 		return err
@@ -296,16 +305,6 @@ func (r *tunnelRouter) hasRule(f, prio, rule string) bool {
 	return len(have) == 1 && have[0] == prio+": from all "+rule
 }
 
-// deleteAll removes every rule on a priority; a priority is the panel's alone.
-// Bounded, so a refusal to delete cannot spin.
-func (r *tunnelRouter) deleteAll(f, prio string) {
-	for range 8 {
-		if _, err := r.ip(f, "rule", "del", "priority", prio); err != nil {
-			return
-		}
-	}
-}
-
 // Up routes the connection on dev: its networks, and a default route for each
 // family whose networks include everything (an exit). A connection that lists
 // only some networks (a VPN to work) gets no default: marked traffic to
@@ -316,7 +315,6 @@ func (r *tunnelRouter) Up(dev string, allowed []string) error {
 	if err := r.ensureLocked(); err != nil {
 		return err
 	}
-	r.flush()
 	return r.replaceLocked(dev, allowed)
 }
 
@@ -353,21 +351,12 @@ func (r *tunnelRouter) replaceLocked(dev string, allowed []string) error {
 	return errors.Join(errs...)
 }
 
-// Down empties the connection's table. The rules stay: with the table empty,
+// Closing the device removes its routes. The rules stay: with the table empty,
 // marked traffic reaches the refusal, which is the point.
 func (r *tunnelRouter) Down() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.flush()
 	return nil
-}
-
-func (r *tunnelRouter) flush() {
-	for _, f := range r.families() {
-		// An empty table answers flush with an error on some builds; there is
-		// nothing to undo either way.
-		_, _ = r.ip(f, "route", "flush", "table", tunnelTable)
-	}
 }
 
 // tunnelPrefixes parses a connection's networks. The whole address space

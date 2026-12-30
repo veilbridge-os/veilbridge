@@ -37,6 +37,15 @@ func (g Generator) Apply(ctx context.Context, rules []core.RouteRule) error {
 	if live == "" {
 		tagged = strings.Replace(tagged, "add table inet "+TableName, "create table inet "+TableName, 1)
 	}
+	if !g.Emergency && !g.Background {
+		_, pair, err := Policy(ctx, "vb_pair", "")
+		if err != nil {
+			return err
+		}
+		if strings.Contains(pair, "chain veilbridge_owner {") && policyMarker.MatchString(pair) {
+			tagged = "delete table inet vb_pair\n" + tagged
+		}
+	}
 	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
 	cmd.Stdin = bytes.NewBufferString(tagged)
 	var stderr bytes.Buffer
@@ -51,9 +60,9 @@ func (g Generator) Apply(ctx context.Context, rules []core.RouteRule) error {
 	return verify(script, out)
 }
 
-// Policy checks generation, not individual rules. Only inet veilbridge is ours.
+// Policy checks generation, not individual rules. Only inet veilbridge and inet vb_pair are ours.
 func Policy(ctx context.Context, name, script string) (string, string, error) {
-	if name != TableName {
+	if name != TableName && name != "vb_pair" {
 		return "", "", fmt.Errorf("unknown policy table %s", name)
 	}
 	tag := generation(script)

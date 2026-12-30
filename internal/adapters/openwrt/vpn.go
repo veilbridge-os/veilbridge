@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -23,21 +25,40 @@ import (
 )
 
 type profileStore interface {
+	LoadSelection() (*config.Document, error)
 	Load() (*config.Document, error)
 	Update(func(*config.Document) error) error
 }
 
-// vpnManager persists nodes in the config store and drives the active tunnel
-// through one selected engine. Candidates are temporary until commit.
+// A manager is a stable view of one slot. Both views serialize changes
+// under the same lock, but release it during handshake and stats reads.
 type vpnManager struct {
-	auto, closed bool
-	fallback     string
-	pending      *attempt
-	mu           sync.Mutex
-	store        profileStore
-	engine       vpn.Engine
-	kind         atomic.Value // stable interface mode for non-blocking system snapshots
-	failures     map[string]string
+	initial map[string]string // Only the first start in this transition, consumed under mu.
+	*vpnShared
+	*tunnelSlot
+}
+
+type vpnShared struct {
+	pair          *pairPolicy
+	mu            sync.Mutex
+	store         profileStore
+	checkSnapshot func() error
+	snapshot      func() (appliedState, error)
+	auto, closed  bool
+	slots         [2]tunnelSlot
+}
+
+type tunnelSlot struct {
+	trialFailed func()
+
+	pairProfile string
+	paused      bool
+
+	fallback string
+	pending  *attempt
+	engine   vpn.Engine
+	kind     atomic.Value // stable interface mode for non-blocking system snapshots
+	failures map[string]string
 	// router holds the tunnel's routing rules for any engine and routes a
 	// kernel engine's interface (#47). Nil only in tests that do not route:
 	// without it, traffic a rule marks for the tunnel leaves by the uplink.
@@ -69,9 +90,59 @@ type connectionRouter interface {
 }
 
 func newVPNManager(store *config.Store, engine vpn.Engine) *vpnManager {
-	m := &vpnManager{store: store, engine: engine, failures: map[string]string{}, retry: 30 * time.Second}
+	shared := &vpnShared{store: store}
+	for i := range shared.slots {
+		shared.slots[i].failures = make(map[string]string)
+		shared.slots[i].retry = 30 * time.Second
+	}
+	m := &vpnManager{nil, shared, &shared.slots[0]}
+	m.engine = engine
 	m.kind.Store(tunnelEngineKind(engine))
 	return m
+}
+
+func (m *vpnManager) secondary() bool {
+	return m.tunnelSlot == &m.slots[1]
+}
+
+func (m *vpnManager) other() *vpnManager {
+	if m.secondary() {
+		return &vpnManager{m.initial, m.vpnShared, &m.slots[0]}
+	}
+	return &vpnManager{m.initial, m.vpnShared, &m.slots[1]}
+}
+
+func (m *vpnManager) selection(d *config.Document) *string {
+	if m.pair != nil && m.pair.applied {
+		return &m.pair.exits[m.slotNumber()].profile
+	}
+	if m.secondary() {
+		return &d.Settings.SecondNodeID
+	}
+	return &d.Settings.ActiveNodeID
+}
+
+// Check both saved and in-flight selections while holding mu. Recheck
+// before committing, since start releases the lock.
+func (m *vpnManager) available(d *config.Document, sn config.StoredNode) error {
+	peer := m.other()
+	ids := []string{*peer.selection(d), peer.up, peer.retryID}
+	if peer.pending != nil {
+		ids = append(ids, peer.pending.id)
+	}
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		i := findNode(d, id)
+		if i < 0 && m.pair != nil && peer.up != id && peer.pending == nil && id != sn.ID {
+			continue
+		}
+		if i < 0 || id == sn.ID || amneziawg.SameClient(d.Nodes[i].Secret.PrivateKey, sn.Secret.PrivateKey) {
+			return errors.New("profile or client already reserved")
+		}
+	}
+	return nil
 }
 
 func (m *vpnManager) ImportConfig(raw []byte) ([]core.Node, error) {
@@ -82,9 +153,14 @@ func (m *vpnManager) ImportConfig(raw []byte) ([]core.Node, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	err = m.store.Update(func(doc *config.Document) error {
-		clearMissing(doc)
+		if m.pair == nil {
+			clearMissing(doc)
+		}
 		for idx, n := range doc.Nodes {
 			if amneziawg.ProfileID(n.Endpoint, n.Secret) == node.ID {
+				if m.pair != nil {
+					return core.ErrMultipleExits
+				}
 				node.ID = n.ID
 				if node.Name == node.Endpoint && n.Name != "" {
 					node.Name = n.Name
@@ -135,7 +211,26 @@ func clearMissing(d *config.Document) {
 func (m *vpnManager) stop(id string, remove bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.pair != nil && (!remove || m.snapshot == nil) {
+		return core.ErrMultipleExits
+	}
 	if err := m.store.Update(func(d *config.Document) error {
+		if remove && m.pair != nil {
+			st, err := m.snapshot()
+			if err != nil || !st.paired() || id == st.ActiveNodeID || id == st.SecondNodeID ||
+				id == d.Settings.ActiveNodeID || id == d.Settings.SecondNodeID || id == *m.selection(d) || id == *m.other().selection(d) {
+				return core.ErrMultipleExits
+			}
+			for _, r := range slices.Concat(d.Routes, st.Rules) {
+				if r.ExitNodeID == id {
+					return core.ErrMultipleExits
+				}
+			}
+		} else if remove {
+			if err := m.singleExit(d); err != nil {
+				return err
+			}
+		}
 		idx := findNode(d, id)
 		if idx < 0 && remove {
 			return core.ErrNodeNotFound
@@ -143,8 +238,8 @@ func (m *vpnManager) stop(id string, remove bool) error {
 		if remove {
 			d.Nodes = slices.Delete(d.Nodes, idx, idx+1)
 		}
-		if d.Settings.ActiveNodeID == id {
-			d.Settings.ActiveNodeID = ""
+		if selected := m.selection(d); *selected == id {
+			*selected = ""
 		}
 		clearMissing(d)
 		return nil
@@ -195,6 +290,9 @@ func (m *vpnManager) Activate(id string) error { return m.ActivateContext(contex
 func (m *vpnManager) ActivateContext(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.pair != nil {
+		return core.ErrMultipleExits
+	}
 	if a := m.pending; a != nil && a.restore {
 		// A retry can wake before we reacquire mu after cancellation.
 		m.manualWaiters++
@@ -205,6 +303,27 @@ func (m *vpnManager) ActivateContext(ctx context.Context, id string) error {
 		m.manualWaiters--
 	}
 	return m.activateLocked(ctx, id, false)
+}
+
+func (m *vpnManager) CheckBackup(d *config.Document) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.singleExit(d)
+}
+
+func (m *vpnManager) singleExit(doc *config.Document) error {
+	// Keep legacy operations separate from internal pair restoration.
+	peer := m.other()
+	if m.pair != nil || m.secondary() || peer.up != "" || peer.pending != nil || peer.retryID != "" {
+		return core.ErrMultipleExits
+	}
+	if err := doc.SingleExit(); err != nil {
+		return err
+	}
+	if m.checkSnapshot != nil {
+		return m.checkSnapshot()
+	}
+	return nil
 }
 
 func (m *vpnManager) activateLocked(parent context.Context, id string, restore bool) error {
@@ -221,11 +340,17 @@ func (m *vpnManager) activateLocked(parent context.Context, id string, restore b
 	if err != nil {
 		return errors.New("cannot read profiles")
 	}
+	if err := m.pairSelection(doc, id, restore); err != nil {
+		return err
+	}
 	idx := findNode(doc, id)
 	if idx < 0 {
 		return core.ErrNodeNotFound
 	}
 	sn := doc.Nodes[idx]
+	if err := m.available(doc, sn); err != nil {
+		return err
+	}
 	if err := amneziawg.Validate(amneziawg.ToNodeConfig(sn.Endpoint, sn.Secret)); err != nil {
 		m.failures[id] = err.Error()
 		return err
@@ -244,7 +369,11 @@ func (m *vpnManager) activateLocked(parent context.Context, id string, restore b
 		return err
 	}
 	if err != nil {
-		m.failures[id] = err.Error()
+		if m.pair != nil && errors.Is(err, amneziawg.ErrProbe) {
+			m.failures[id] = silentServer
+		} else {
+			m.failures[id] = err.Error()
+		}
 	} else {
 		delete(m.failures, id)
 	}
@@ -276,6 +405,10 @@ func checkCandidate(ctx context.Context, next vpn.Engine) error {
 
 func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.StoredNode, restore bool) error {
 	cfg := amneziawg.ToNodeConfig(sn.Endpoint, sn.Secret)
+	if endpoint := m.initial[sn.ID]; endpoint != "" {
+		cfg.Endpoint = endpoint
+		delete(m.initial, sn.ID)
+	}
 	cfg.Restore = restore
 	cfg.IgnoredOptions = len(sn.Warnings) > 0
 	next := m.engine
@@ -297,17 +430,17 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 			}
 		}
 	}
-	var oldName, reason string
-	if ie, ok := m.engine.(vpn.InterfaceEngine); switching && ok {
-		oldName = ie.TunName()
+	var reason string
+	plan, err := m.planEngine(doc.Settings.SecondNodeID != "")
+	if err != nil {
+		return err
 	}
 	// Restores publish the route immediately while the handshake retries.
 	// Single owner until cleanup. Readers continue using the selected
 	// engine. Reacquiring mu and checking ctx is the commit boundary.
 	m.mu.Unlock()
-	var err error
 	if m.auto {
-		next, reason, err = automaticStart(ctx, cfg, oldName)
+		next, reason, err = automaticStart(ctx, cfg, plan)
 	} else {
 		err = startEngine(ctx, next, cfg)
 	}
@@ -352,23 +485,12 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 			}
 		}
 	}
-	rollback, err := m.routeCandidate(next, allowed)
-	if err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return errors.Join(err, rollback())
-	}
-	if err := m.store.Update(func(d *config.Document) error {
-		i := findNode(d, sn.ID)
-		if i < 0 || d.Settings.ActiveNodeID != doc.Settings.ActiveNodeID ||
-			amneziawg.ProfileID(d.Nodes[i].Endpoint, d.Nodes[i].Secret) != amneziawg.ProfileID(sn.Endpoint, sn.Secret) {
-			return errors.New("selection changed")
+	if m.pair != nil {
+		if err := m.commitPair(ctx, sn, next, allowed); err != nil {
+			return err
 		}
-		d.Settings.ActiveNodeID = sn.ID
-		return nil
-	}); err != nil {
-		return routeFailure(rollback, "cannot save tunnel selection")
+	} else if err := m.commitSingle(ctx, doc, sn, next, allowed); err != nil {
+		return err
 	}
 	previous := m.engine
 	m.engine = next
@@ -378,12 +500,40 @@ func (m *vpnManager) start(ctx context.Context, doc *config.Document, sn config.
 	m.previous = m.up
 	m.setUp(sn.ID)
 	if _, ok := next.(interface{ Present() bool }); ok {
-		go m.watchLink(next)
+		go m.watchLink(next, m.upSeq, net.InterfaceByIndex)
 	}
 	m.upNets = connectionNetworks(next, allowed)
 	committed = true
 	if switching {
 		_ = previous.Down()
+	}
+	return nil
+}
+
+func (m *vpnManager) commitSingle(ctx context.Context, doc *config.Document, sn config.StoredNode, next vpn.Engine, allowed []string) error {
+	rollback, err := m.routeCandidate(next, allowed)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, rollback())
+	}
+	if err := m.store.Update(func(d *config.Document) error {
+		if err := m.singleExit(d); err != nil {
+			return err
+		}
+		i := findNode(d, sn.ID)
+		if i < 0 || *m.selection(d) != *m.selection(doc) ||
+			amneziawg.ProfileID(d.Nodes[i].Endpoint, d.Nodes[i].Secret) != amneziawg.ProfileID(sn.Endpoint, sn.Secret) {
+			return errors.New("selection changed")
+		}
+		if err := m.available(d, sn); err != nil {
+			return err
+		}
+		*m.selection(d) = sn.ID
+		return nil
+	}); err != nil {
+		return routeFailure(rollback, "cannot save tunnel selection")
 	}
 	return nil
 }
@@ -398,6 +548,11 @@ func (m *vpnManager) routeCandidate(next vpn.Engine, allowed []string) (func() e
 	dev := ie.TunName()
 	if dev == "" {
 		return nil, errors.New("missing tunnel interface")
+	}
+	if r, ok := m.router.(*tunnelRouter); ok {
+		if err := m.inspectLinks(r, dev); err != nil {
+			return nil, err
+		}
 	}
 	oldEngine, routed := m.engine.(vpn.InterfaceEngine)
 	if m.up == "" || !routed {
@@ -495,6 +650,9 @@ func (m *vpnManager) panelLocked() {
 func (m *vpnManager) Status(id string) (core.NodeStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.pair != nil && m.pair.exits[1].profile == id {
+		m = m.other()
+	}
 	m.panelLocked()
 	doc, err := m.store.Load()
 	if err != nil {
@@ -511,13 +669,25 @@ func (m *vpnManager) NodesWithStatus() ([]core.NodeWithStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.panelLocked()
+	for peer := m.other(); m.pair != nil; {
+		seq := m.upSeq
+		peer.panelLocked()
+		if seq == m.upSeq {
+			break
+		}
+		m.panelLocked()
+	}
 	d, err := m.store.Load()
 	if err != nil {
 		return nil, err
 	}
 	out := make([]core.NodeWithStatus, 0, len(d.Nodes))
 	for _, n := range d.Nodes {
-		st := m.statusLocked(d, n.ID)
+		slot := m
+		if m.pair != nil && m.pair.exits[1].profile == n.ID {
+			slot = m.other()
+		}
+		st := slot.statusLocked(d, n.ID)
 		out = append(out, core.NodeWithStatus{Node: n.Public(), Status: &st})
 	}
 	return out, nil
@@ -526,8 +696,12 @@ func (m *vpnManager) NodesWithStatus() ([]core.NodeWithStatus, error) {
 func (m *vpnManager) statusLocked(doc *config.Document, id string) core.NodeStatus {
 	st := core.NodeStatus{
 		NodeID: id, Active: m.up == id, HandshakeAgeSec: -1,
-		Restoring: doc.Settings.ActiveNodeID == id && m.up != id,
+		Restoring: *m.selection(doc) == id && m.up != id,
 		LastError: m.failures[id],
+	}
+	if m.pair != nil && m.up == id && m.pair.exits[m.slotNumber()].conflict {
+		st.Active, st.Restoring, st.LastError = false, true, errPairConflict.Error()
+		return st
 	}
 	if st.LastError == setupRefusal && (m.up == "" || m.panel.err != nil || m.panel.stats.HandshakeAgeSec < 0) {
 		st.LastError = ""
@@ -540,7 +714,7 @@ func (m *vpnManager) statusLocked(doc *config.Document, id string) core.NodeStat
 		s := m.panel.stats
 		if m.panel.err == errInterfaceLost {
 			st.Active = false
-			st.Restoring = doc.Settings.ActiveNodeID == id
+			st.Restoring = *m.selection(doc) == id
 			st.LastError = errInterfaceLost.Error()
 			return st
 		}
@@ -555,6 +729,9 @@ func (m *vpnManager) statusLocked(doc *config.Document, id string) core.NodeStat
 		if m.panel.err != nil {
 			st.LastError = statsUnavailable
 			return st
+		}
+		if _, routed := m.engine.(vpn.InterfaceEngine); routed && s.HandshakeAgeSec >= 0 && st.LastError == "" && profileStamp(doc, id) == id {
+			st.IPv6Unavailable = missingIPv6(doc.Nodes[findNode(doc, id)].Secret)
 		}
 		st.DataConfirmed = s.DataConfirmed
 		if !s.DataConfirmed && findNode(doc, m.previous) >= 0 {
@@ -669,7 +846,7 @@ func (m *vpnManager) rulesConnection() core.RulesConnection {
 		c.Detail = err.Error()
 		return c
 	}
-	id := doc.Settings.ActiveNodeID
+	id := *m.selection(doc)
 	if m.up != "" {
 		id = m.up
 	}
@@ -753,7 +930,12 @@ func (m *vpnManager) Restore() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var err error
-	if m.auto && m.up == "" && m.pending == nil {
+	peer := m.other()
+	idle := m.up == "" && m.pending == nil && peer.up == "" && peer.pending == nil
+	if m.pair != nil {
+		return core.ErrMultipleExits
+	}
+	if m.auto && !m.secondary() && idle {
 		err = CleanupModules()
 	}
 	if e := m.ensureRules(); e != nil {
@@ -763,7 +945,10 @@ func (m *vpnManager) Restore() error {
 	if lerr != nil {
 		return errors.Join(err, lerr)
 	}
-	if id := doc.Settings.ActiveNodeID; id != "" {
+	if e := m.singleExit(doc); e != nil {
+		return errors.Join(err, e)
+	}
+	if id := *m.selection(doc); id != "" {
 		if findNode(doc, id) < 0 {
 			return errors.Join(err, m.store.Update(func(d *config.Document) error { clearMissing(d); return nil }))
 		}
@@ -791,7 +976,7 @@ func (m *vpnManager) cancelRestore() {
 // activates meanwhile is never torn down to bring back the old one.
 func (m *vpnManager) bringBack(id string, cancel <-chan struct{}) {
 	for n := 0; ; n++ {
-		done, _ := m.bringBackOnce(id)
+		done, _ := m.retryOnce(id, cancel)
 		if done {
 			return
 		}
@@ -809,14 +994,24 @@ func (m *vpnManager) retryDelay(n int) time.Duration {
 	return min(m.retry, time.Second<<min(n, 5))
 }
 
-func (m *vpnManager) bringBackOnce(id string) (done bool, err error) {
+func (m *vpnManager) bringBackOnce(id string) (bool, error) {
+	return m.retryOnce(id, nil)
+}
+
+func (m *vpnManager) retryOnce(id string, generation <-chan struct{}) (done bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	doc, err := m.store.Load()
+	if m.closed || generation != nil && m.cancelRetry != generation {
+		return true, nil
+	}
+	doc, err := m.store.LoadSelection()
 	if err != nil {
 		return false, err
 	}
-	if m.up != "" || doc.Settings.ActiveNodeID != id {
+	if m.up != "" || *m.selection(doc) != id {
+		if generation != nil {
+			m.cancelRestore()
+		}
 		return true, nil
 	}
 	if m.manualWaiters > 0 {
@@ -826,4 +1021,53 @@ func (m *vpnManager) bringBackOnce(id string) (done bool, err error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Validate the previous generation before replacing its routes. During a
+// mode change the second name must also be free or owned by the other slot.
+func (m *vpnManager) inspectLinks(r *tunnelRouter, candidate string) error {
+	p := pairPolicy{tunnelRouter: r}
+	for i, s := range []*vpnManager{m, m.other()} {
+		if s.up == "" {
+			continue
+		}
+		e, ok := s.engine.(vpn.InterfaceEngine)
+		if !ok {
+			return errInterfaceLost
+		}
+		if owner, ok := e.(interface{ Present() bool }); ok && !owner.Present() {
+			return errInterfaceLost
+		}
+		x := &p.exits[i]
+		dev, err := net.InterfaceByName(e.TunName())
+		if err != nil || dev.Flags&net.FlagUp == 0 {
+			return errInterfaceLost
+		}
+		x.index, x.dev = dev.Index, dev.Name
+		x.routes, _ = tunnelPrefixes(s.upNets)
+		x.seen = map[netip.Prefix]bool{}
+	}
+	if candidate == "" {
+		for _, name := range []string{"awg0", "vbawg1"} {
+			if _, err := net.InterfaceByName(name); err == nil && p.exits[0].dev != name && p.exits[1].dev != name {
+				return errPairConflict
+			}
+		}
+	}
+	for _, family := range p.families() {
+		if _, err := p.inspect(family); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Omitted AllowedIPs means both defaults. An explicit list limits families.
+func missingIPv6(s config.NodeSecret) bool {
+	if !strings.Contains(s.Address, ":") && !strings.Contains(s.OtherAddress, ":") {
+		return true
+	}
+	return len(s.AllowedIPs) > 0 && !slices.ContainsFunc(s.AllowedIPs, func(network string) bool {
+		return strings.Contains(network, ":")
+	})
 }

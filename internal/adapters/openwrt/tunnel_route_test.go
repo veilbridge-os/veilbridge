@@ -53,7 +53,7 @@ func (k *fakeKernelRules) run(ctx context.Context, name string, args ...string) 
 		prio := args[len(args)-1]
 		k.rules[fam][prio] = "from all " + strings.Join(args[3:len(args)-2], " ")
 	case verb == "rule del":
-		prio := args[len(args)-1]
+		prio := args[4]
 		if _, ok := k.rules[fam][prio]; !ok {
 			return nil, errors.New("RTNETLINK answers: No such file or directory")
 		}
@@ -65,7 +65,7 @@ func (k *fakeKernelRules) run(ctx context.Context, name string, args ...string) 
 			fmt.Fprintf(&b, "%s:\t%s \n", p, k.rules[fam][p])
 		}
 		return []byte(b.String()), nil
-	case strings.HasPrefix(line, fam+" route replace unreachable default table "+refuseTable):
+	case strings.HasPrefix(line, fam+" route add unreachable default table "+refuseTable):
 		k.refuse[fam] = true
 	case strings.HasPrefix(line, fam+" route show table "+refuseTable) && len(out) == 0:
 		if k.refuse[fam] && !(k.hideV6Unreachable && fam == "-6") {
@@ -103,18 +103,17 @@ func TestTunnelRouterEnsureRules(t *testing.T) {
 			ipProgram + " " + fam + " rule add fwmark 0x40000000/0x40000000 lookup 148 priority 30101",
 			ipProgram + " " + fam + " rule add lookup main suppress_prefixlength 0 priority 30102",
 			ipProgram + " " + fam + " rule add lookup 147 suppress_prefixlength 0 priority 30103",
-			ipProgram + " " + fam + " route replace unreachable default table 148",
+			ipProgram + " " + fam + " route add unreachable default table 148",
 		} {
 			if !slices.Contains(f.calls, want) {
 				t.Errorf("missing %q in:\n%s", want, strings.Join(f.calls, "\n"))
 			}
 		}
 	}
-	// Idempotent: every priority is cleared before it is added again.
-	del := slices.Index(f.calls, ipProgram+" -4 rule del priority 30100")
-	add := slices.Index(f.calls, ipProgram+" -4 rule add fwmark 0x40000000/0x40000000 lookup 147 priority 30100")
-	if del < 0 || add < 0 || del > add {
-		t.Errorf("rule 30100 must be deleted before it is added (del=%d add=%d)", del, add)
+	for _, c := range f.calls {
+		if strings.Contains(c, "rule del priority 30100") {
+			t.Fatal("deleted absent rule")
+		}
 	}
 }
 
@@ -133,10 +132,8 @@ func TestTunnelRouterEnsureDeleteLoopIsBounded(t *testing.T) {
 			n++
 		}
 	}
-	// One failed delete per priority (5), plus the hold cleared after the
-	// rebuild verified (1); an existing hold is never deleted first.
-	if n != 6 {
-		t.Errorf("want 6 bounded deletes, got %d", n)
+	if n != 1 {
+		t.Errorf("want one bounded delete, got %d", n)
 	}
 }
 
@@ -182,20 +179,16 @@ func newSeededRouter(seed map[string]string) (*tunnelRouter, *fakeRunner, *fakeK
 // the first rule is deleted and comes out only after the new set verifies.
 func TestTunnelRouterRebuildHoldsMarkedTraffic(t *testing.T) {
 	r, f, k := newSeededRouter(map[string]string{"30101": "from all lookup 999"})
-	if err := r.Ensure(); err != nil {
-		t.Fatal(err)
+	if err := r.Ensure(); err == nil {
+		t.Fatal("conflicting priority accepted")
 	}
-	hold := slices.Index(f.calls, ipProgram+" -4 rule add fwmark 0x40000000/0x40000000 lookup 148 priority 30089")
-	firstDel := slices.Index(f.calls, ipProgram+" -4 rule del priority 30090")
-	lastAdd := slices.Index(f.calls, ipProgram+" -4 rule add lookup 147 suppress_prefixlength 0 priority 30103")
-	if hold < 0 || firstDel < 0 || lastAdd < 0 || hold > firstDel {
-		t.Errorf("hold=%d firstDel=%d lastAdd=%d:\n%s", hold, firstDel, lastAdd, strings.Join(f.calls, "\n"))
+	if k.rules["-4"][prioRefuse] != "from all lookup 999" {
+		t.Fatal("changed foreign rule")
 	}
-	if _, held := k.rules["-4"][prioHold]; held {
-		t.Error("the hold must come out once the rules verify")
-	}
-	if k.rules["-4"][prioRefuse] != "from all fwmark 0x40000000/0x40000000 lookup 148" {
-		t.Errorf("somebody else's rule was not replaced: %q", k.rules["-4"][prioRefuse])
+	for _, cmd := range f.calls {
+		if strings.Contains(cmd, "del priority 30101") {
+			t.Fatal(cmd)
+		}
 	}
 }
 
@@ -233,8 +226,7 @@ func TestTunnelRouterUpExitAndWorkNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		ipProgram + " -4 route flush table 147",
-		ipProgram + " -6 route flush table 147",
+
 		ipProgram + " -4 route replace default dev awg0 table 147",
 		ipProgram + " -6 route replace default dev awg0 table 147",
 		// Normalised to the network, as the kernel would.

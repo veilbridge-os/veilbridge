@@ -206,7 +206,7 @@ func wifiError(what string, err error) error {
 		return blockedError()
 	}
 	switch {
-	case errors.Is(err, errGuestDraftPending):
+	case errors.Is(err, core.ErrApplyInFlight), errors.Is(err, errGuestDraftPending):
 		return huma.Error409Conflict(err.Error())
 	case errors.Is(err, errDraftUnreadable):
 		return huma.Error502BadGateway("the draft could not be read", err)

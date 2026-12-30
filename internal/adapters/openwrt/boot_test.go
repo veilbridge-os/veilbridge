@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/veilbridge-os/veilbridge/internal/core"
 	"github.com/veilbridge-os/veilbridge/internal/routing"
@@ -243,4 +244,47 @@ func TestRevertRebindsOnlyAppliedRoutes(t *testing.T) {
 	if e != nil || len(st.Rules) != 1 || !slices.Equal(st.Ingress, []string{device}) {
 		t.Fatalf("restored policy: %v", e)
 	}
+}
+
+func TestRepairAfterBrokenBoot(t *testing.T) {
+	dir := t.TempDir()
+	a := NewWithEngine(dir+"/config.json", &fakeEngine{}, "test")
+	a.vpn.router = &fakeRouter{}
+	r := a.routing
+	r.statePath = dir + "/legacy"
+	r.retry = 5 * time.Millisecond
+	r.lan = func() ([]string, error) { return []string{"lan"}, nil }
+	r.offload = nil
+	done := make(chan int, 2)
+	r.load = func(_ context.Context, g routing.Generator, rules []core.RouteRule) error {
+		if !g.Emergency {
+			done <- len(rules)
+		}
+		return nil
+	}
+	if err := r.SetRules(probeRules[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.putClients([]string{"lan"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.path(), []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Restore(); err == nil {
+		t.Fatal("missing error")
+	}
+	st := appliedState{Rules: probeRules[:1], Ingress: []string{"lan"}}
+	if err := r.disk.replace(r.path(), encodeState(st), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case n := <-done:
+		if n != 1 {
+			t.Fatal("draft loaded")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no retry after repair")
+	}
+	a.Shutdown()
 }

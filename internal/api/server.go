@@ -243,6 +243,12 @@ func (s *Server) register() {
 
 	// --- routes ---
 	huma.Register(s.api, huma.Operation{
+		OperationID: "readPair", Method: http.MethodGet, Path: "/pair", Summary: "Read tunnel policy and slot state", Tags: []string{"routes"}, Middlewares: authed, Security: authSec,
+	}, func(ctx context.Context, _ *struct{}) (*pairMessage, error) { return s.pair(ctx, nil) })
+	huma.Register(s.api, huma.Operation{
+		OperationID: "pair", Method: http.MethodPost, Path: "/pair", Summary: "Change policy or probe a route. After 409 reload GET /pair before deciding. outcome_unknown may have committed.", Tags: []string{"routes"}, Middlewares: authed, Security: authSec,
+	}, s.pair)
+	huma.Register(s.api, huma.Operation{
 		OperationID: "listRoutes", Method: http.MethodGet, Path: "/routes",
 		Summary: "List routing rules", Tags: []string{"routes"}, Middlewares: authed, Security: authSec,
 	}, s.listRoutes)
@@ -543,9 +549,16 @@ func (s *Server) importNodes(ctx context.Context, in *ImportInput) (*ImportOutpu
 }
 
 func (s *Server) removeNode(ctx context.Context, in *NodeIDInput) (*struct{}, error) {
+	if !s.routeMu.TryLock() {
+		return nil, huma.Error409Conflict("busy")
+	}
+	defer s.routeMu.Unlock()
 	if err := s.adapter.VPN().RemoveNode(in.ID); err != nil {
 		if errors.Is(err, core.ErrNodeNotFound) {
 			return nil, huma.Error404NotFound("profile not found")
+		}
+		if errors.Is(err, core.ErrMultipleExits) {
+			return nil, huma.Error409Conflict("profile reserved by pair")
 		}
 		return nil, huma.Error500InternalServerError("cannot save profile removal")
 	}
@@ -792,7 +805,7 @@ func (s *Server) applyRoutes(ctx context.Context, _ *struct{}) (*ApplyOutput, er
 	defer s.routeMu.Unlock()
 	out := &ApplyOutput{}
 	if err := s.adapter.Routing().Apply(); err != nil {
-		if errors.Is(err, core.ErrFlowOffloading) {
+		if errors.Is(err, core.ErrFlowOffloading) || errors.Is(err, core.ErrApplyInFlight) || errors.Is(err, core.ErrMultipleExits) {
 			return nil, huma.Error409Conflict(err.Error())
 		}
 		out.Body.OK = false
@@ -1259,7 +1272,7 @@ func refusal(err error) error {
 	if errors.Is(err, core.ErrWritesBlocked) {
 		return blockedError()
 	}
-	if errors.Is(err, errGuestDraftPending) {
+	if errors.Is(err, core.ErrApplyInFlight) || errors.Is(err, errGuestDraftPending) {
 		return huma.Error409Conflict(err.Error())
 	}
 	if errors.Is(err, errDraftUnreadable) {
@@ -1352,7 +1365,24 @@ func (s *Server) importConfig(ctx context.Context, in *ConfigImportInput) (*Appl
 	if err := json.Unmarshal(in.RawBody, &doc); err != nil {
 		return nil, huma.Error400BadRequest("parse config", err)
 	}
-	if err := s.store.Save(&doc); err != nil {
+	if err := doc.ValidateBackup(); err != nil {
+		return nil, huma.Error400BadRequest("import config", err)
+	}
+	if guard, ok := s.adapter.VPN().(interface{ CheckBackup(*config.Document) error }); ok {
+		if err := guard.CheckBackup(&doc); err != nil {
+			return nil, huma.Error400BadRequest("import config", err)
+		}
+	}
+	if err := s.store.RestoreBackup(func(old *config.Document) error {
+		if err := old.SingleExit(); err != nil {
+			return err
+		}
+		if old.Version != config.Version {
+			return errors.New("unsupported version")
+		}
+		*old = doc
+		return nil
+	}); err != nil {
 		return nil, huma.Error500InternalServerError("save config", err)
 	}
 	out := &ApplyOutput{}
@@ -1372,4 +1402,50 @@ func newRuleID(existing []core.RouteRule) string {
 			return id
 		}
 	}
+}
+
+type pairMessage struct{ Body core.Pair }
+
+type PairRequest struct {
+	RemovedRuleIDs []string `json:"removedRuleIDs,omitempty"`
+
+	Action       string           `json:"action" enum:"apply,draft,main,second,keep,undo,probe"`
+	Version      string           `json:"version"`
+	ActiveNodeID string           `json:"activeNodeID,omitempty"`
+	SecondNodeID string           `json:"secondNodeID,omitempty"`
+	Rules        []core.RouteRule `json:"rules,omitempty"`
+	Token        string           `json:"token,omitempty"`
+	Target       string           `json:"target,omitempty"`
+}
+
+func (s *Server) pair(ctx context.Context, in *struct{ Body PairRequest }) (*pairMessage, error) {
+	a, ok := s.adapter.(interface {
+		Pair(context.Context, core.Pair) (core.Pair, error)
+	})
+	if !ok {
+		return nil, huma.Error501NotImplemented("pair unavailable")
+	}
+	req := core.Pair{Action: "read"}
+	if in != nil {
+		if !s.routeMu.TryLock() {
+			return nil, huma.Error409Conflict("busy")
+		}
+		defer s.routeMu.Unlock()
+		b := in.Body
+		req = core.Pair{RemovedRuleIDs: b.RemovedRuleIDs, Action: b.Action, Version: b.Version, Rules: b.Rules, Token: b.Token, Target: b.Target, ActiveNodeID: b.ActiveNodeID, SecondNodeID: b.SecondNodeID}
+	}
+	out, err := a.Pair(ctx, req)
+	if err != nil {
+		if in == nil {
+			return nil, huma.Error503ServiceUnavailable("state_unavailable")
+		}
+		if reason, ok := errors.AsType[core.PairReason](err); ok {
+			return nil, huma.Error409Conflict(reason.Error(), errors.New("selection_unchanged"))
+		}
+		if errors.Is(err, core.ErrApplyInFlight) {
+			return nil, huma.Error409Conflict("busy")
+		}
+		return nil, huma.Error409Conflict("outcome_unknown")
+	}
+	return &pairMessage{Body: out}, nil
 }

@@ -59,6 +59,9 @@ type Node struct {
 // NodeStatus is the live state of a node. HandshakeAgeSec is the source of
 // truth for tunnel liveness (DESIGN §2, D-5) — not a ping, not an HTTP 200.
 type NodeStatus struct {
+	// Only set for an active profile without an IPv6 address or IPv6 routes.
+	IPv6Unavailable bool `json:"ipv6Unavailable,omitempty"`
+
 	Driver        string `json:"driver,omitempty"`
 	Fallback      string `json:"fallback,omitempty"`
 	AttemptID     string `json:"attemptId,omitempty"`
@@ -92,6 +95,8 @@ type RouteRule struct {
 	Value string `json:"value"`
 	// Target is "tunnel" or "direct".
 	Target Target `json:"target"`
+	// ExitNodeID pins a tunnel rule to a profile. Empty follows the primary.
+	ExitNodeID string `json:"exitNodeID,omitempty"`
 	// Note is a free-form user comment.
 	Note string `json:"note,omitempty"`
 }

@@ -265,6 +265,9 @@ func NewApplyCoordinator(applier ConfigApplier) *ApplyCoordinator {
 
 // readyLocked also checks disk: a failed startup or another process may own it.
 func (c *ApplyCoordinator) readyLocked() error {
+	if j, ok := c.journal.(interface{ TrialActive() bool }); ok && j.TrialActive() {
+		return ErrApplyInFlight
+	}
 	if c.phase == PhaseAwaitingConfirm {
 		return ErrApplyInFlight
 	}

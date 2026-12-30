@@ -239,9 +239,7 @@ func pathState(r RouteRule, applied *matcher, rs RoutingState, saved map[ruleKey
 			return RuleRefused, err.Error(), nil
 		}
 		path := RulePath{Address: a.String(), Via: via}
-		// Another rule with the same target treats the address the same
-		// way; one with the other target is what decides it.
-		if m != nil && m.Target != r.Target {
+		if m != nil && (m.Target != r.Target || m.ExitNodeID != r.ExitNodeID) {
 			other := *m
 			other.ID = saved[keyOf(other)]
 			path.Rule = &other
@@ -387,17 +385,31 @@ func lastAddr(p netip.Prefix) netip.Addr {
 	return a
 }
 
+// SingleExitRules guards the legacy renderer and snapshot reader until
+// per-profile routing is available. Never downgrade a pin to the primary.
+func SingleExitRules(rules []RouteRule) error {
+	for _, r := range rules {
+		if r.ExitNodeID != "" {
+			return ErrMultipleExits
+		}
+	}
+	return nil
+}
+
+var ErrMultipleExits = errors.New("profile-specific routing is not supported by this version")
+
 type ruleKey struct {
 	kind   RuleKind
 	value  string
 	target Target
+	exit   string
 }
 
 func keyOf(r RouteRule) ruleKey {
-	return ruleKey{r.Kind, strings.TrimSpace(r.Value), r.Target}
+	return ruleKey{r.Kind, strings.TrimSpace(r.Value), r.Target, r.ExitNodeID}
 }
 
-// sameRules compares rule sets by what they do (kind, value, target), not by
+// sameRules compares rule sets by what they do (kind, value, target, profile), not by
 // notes or order.
 func sameRules(a, b []RouteRule) bool {
 	count := map[ruleKey]int{}
@@ -434,7 +446,7 @@ func overlapping(r RouteRule, rules []RouteRule, t Target) []RouteRule {
 }
 
 // SavedID is the saved ID of the rule that does what r does (kind, value,
-// target), or "" when none does.
+// target, profile), or "" when none does.
 func SavedID(r RouteRule, saved []RouteRule) string {
 	for _, s := range saved {
 		if keyOf(s) == keyOf(r) {
@@ -489,6 +501,7 @@ func newMatcher(rules []RouteRule) *matcher {
 }
 
 func (m *matcher) match(addr netip.Addr) *RouteRule {
+	best := -1
 	var tunnel *RouteRule
 	for i, p := range m.prefixes {
 		if !p.Contains(addr) {
@@ -497,7 +510,8 @@ func (m *matcher) match(addr netip.Addr) *RouteRule {
 		if m.rules[i].Target == TargetDirect {
 			return &m.rules[i]
 		}
-		if tunnel == nil {
+		if p.Bits() > best {
+			best = p.Bits()
 			tunnel = &m.rules[i]
 		}
 	}
@@ -555,3 +569,25 @@ type RouteProbe struct {
 
 // ErrFlowOffloading leaves the draft saved and the live policy unchanged.
 var ErrFlowOffloading = errors.New("flow-offloading")
+
+type PairReason string
+
+func (r PairReason) Error() string { return string(r) }
+
+// Pair carries a versioned view of the committed rules and the draft.
+type Pair struct {
+	RemovedRuleIDs []string `json:"-"`
+
+	Action       string      `json:"action,omitempty"`
+	Version      string      `json:"version,omitempty"`
+	ActiveNodeID string      `json:"activeNodeID,omitempty"`
+	SecondNodeID string      `json:"secondNodeID,omitempty"`
+	Rules        []RouteRule `json:"rules,omitempty"`
+	Draft        []RouteRule `json:"draft,omitempty"`
+	Live         []string    `json:"live,omitempty" doc:"Installed profiles by slot, not proof of reachability."`
+	Reachability []string    `json:"reachability,omitempty" doc:"Per slot: unknown until detected unavailable. A route is not an end-to-end test."`
+	Fault        string      `json:"fault,omitempty"`
+	Token        string      `json:"token,omitempty"`
+	Target       string      `json:"target,omitempty"`
+	Probe        *RouteProbe `json:"probe,omitempty"`
+}

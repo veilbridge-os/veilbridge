@@ -19,6 +19,11 @@ import (
 // routingManager persists rules in the config store and renders/applies them via
 // internal/routing (nftables). SetRules replaces the whole set declaratively (D-4).
 type routingManager struct {
+	stop func() error
+
+	trial sync.Mutex
+	vpn   *vpnManager
+
 	mu    sync.Mutex
 	store *config.Store
 	// lan names the local network's interfaces, the only ones whose traffic
@@ -109,15 +114,31 @@ func (m *routingManager) ListRules() ([]core.RouteRule, error) {
 func (m *routingManager) SetRules(rules []core.RouteRule) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.checkSnapshot(); err != nil {
+		return err
+	}
 	// Validate by rendering before persisting — a bad CIDR fails here, not on Apply.
 	g, _ := m.gen(true)
 	if _, err := g.Render(rules); err != nil {
 		return err
 	}
 	return m.store.Update(func(doc *config.Document) error {
+		if err := doc.SingleExit(); err != nil {
+			return err
+		}
 		doc.Routes = rules
 		return nil
 	})
+}
+
+// Keep explicit recovery of damaged files, but do not replace a pinned snapshot.
+func (m *routingManager) checkSnapshot() error {
+	if m.statePath != "" {
+		if st, err := m.readSnapshot(); st.paired() || errors.Is(err, core.ErrMultipleExits) {
+			return core.ErrMultipleExits
+		}
+	}
+	return nil
 }
 
 func (m *routingManager) Apply() error   { return m.install(false) }
@@ -131,6 +152,11 @@ func (m *routingManager) install(restore bool) (err error) {
 		return e
 	}
 	defer unlock()
+	if !restore {
+		if err := m.checkSnapshot(); err != nil {
+			return err
+		}
+	}
 	var rules []core.RouteRule
 	if restore && m.statePath != "" {
 		st, readErr := m.readSnapshot()
@@ -148,6 +174,9 @@ func (m *routingManager) install(restore bool) (err error) {
 		doc, e := m.store.Load()
 		if e != nil {
 			return e
+		}
+		if err := doc.SingleExit(); err != nil {
+			return err
 		}
 		rules = append([]core.RouteRule{}, doc.Routes...)
 	}
@@ -186,6 +215,9 @@ func (m *routingManager) install(restore bool) (err error) {
 var appliedStatePath = "/tmp/veilbridge-routing.json"
 
 type appliedState struct {
+	ActiveNodeID string `json:"activeNodeID,omitempty"`
+	SecondNodeID string `json:"secondNodeID,omitempty"`
+
 	Rules   []core.RouteRule `json:"rules"`
 	Ingress []string         `json:"ingress"`
 }

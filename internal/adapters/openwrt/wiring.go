@@ -3,6 +3,7 @@ package openwrt
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/veilbridge-os/veilbridge/internal/adapters/openwrt/ubus"
 	"github.com/veilbridge-os/veilbridge/internal/config"
@@ -20,6 +21,9 @@ import (
 // kmod-tun; the userspace netstack engine does not), so engine choice is a
 // per-device decision, not a per-OS one — see NewWithEngine.
 type Adapter struct {
+	token  string
+	finish func(bool) error
+
 	vpn      *vpnManager
 	routing  *routingManager
 	system   *systemManager
@@ -51,6 +55,7 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 	applier := newUCIApplier()
 	n.run = applier.run
 	r := newRoutingManager(store)
+	r.vpn = v
 	r.lan = n.lanDevices
 	r.offload = n.routingOffload
 	r.ensure = v.ensureRules
@@ -75,6 +80,8 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 	pr.egressDirect = s.directEgressNow
 	r.probe = pr
 	r.statePath = appliedStatePath
+	v.checkSnapshot = r.checkSnapshot
+	v.snapshot = r.readSnapshot
 	r.loadApplied()
 	applier.rebind = r.rebind
 	return &Adapter{
@@ -95,6 +102,16 @@ func NewWithEngine(configPath string, engine vpn.Engine, platform string) *Adapt
 // that was active (#47, D-107). The daemon calls it once at start; errors are
 // reported, not fatal: a panel that refuses to start fixes nothing.
 func (a *Adapter) Restore() error {
+	st, err := a.routing.readSnapshot()
+	if err != nil {
+		guard := a.routing.recoverGuard(err)
+		retry := routingManager{retry: a.routing.retry, attempt: a.retrySnapshot}
+		go retry.applyUntilDone()
+		return guard
+	}
+	if st.paired() || st.ActiveNodeID != "" {
+		return a.resumeMode(st)
+	}
 	// The tunnel's rules first, then marking: routing.Apply marks nothing
 	// unless those rules are in place, so a marked packet never finds the
 	// way out by the uplink, not even during start.
@@ -138,3 +155,79 @@ var (
 	_ core.DeviceObserver  = (*deviceManager)(nil)
 	_ core.WiFiProvider    = (*Adapter)(nil)
 )
+
+func (a *Adapter) resumeMode(st appliedState) error {
+	r := a.routing
+	if err := CleanupModules(); err != nil {
+		return err
+	}
+	a.vpn.mu.Lock()
+	check := a.vpn.inspectLinks(newTunnelRouter(runCommand), "")
+	a.vpn.mu.Unlock()
+	if check != nil {
+		return check
+	}
+	if err := r.loadState(st, false); err != nil {
+		return err
+	}
+	if d, err := r.store.LoadSelection(); err != nil {
+		return err
+	} else if (d.Settings.SecondNodeID != "") != st.paired() {
+		if err = r.store.Update(func(d *config.Document) error {
+			d.Settings.ActiveNodeID, d.Settings.SecondNodeID = st.ActiveNodeID, st.SecondNodeID
+			d.Routes = st.Rules
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	if err := r.disk.sync(filepath.Dir(r.path())); err != nil {
+		return err
+	}
+	if st.paired() {
+		return a.restoreApplied(st)
+	}
+	if err := (&pairPolicy{tunnelRouter: newTunnelRouter(runCommand)}).removeRules(false); err != nil {
+		return err
+	}
+	st.ActiveNodeID = ""
+	if err := r.disk.replace(r.path(), encodeState(st), 0600); err != nil {
+		return err
+	}
+	return a.vpn.Restore()
+}
+
+// Retry only a verified generation under the Apply locks. Never promote a draft.
+func (a *Adapter) retrySnapshot() error {
+	r, m := a.routing, a.vpn
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	unlock, err := r.writer()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m.mu.Lock()
+	done := m.closed || m.pair != nil
+	m.mu.Unlock()
+	if done {
+		return nil
+	}
+	st, err := r.readSnapshot()
+	if err != nil {
+		return r.recoverGuard(err)
+	}
+	if st.Rules == nil {
+		return errGuardActive
+	}
+	if st.paired() || st.ActiveNodeID != "" {
+		return a.resumeMode(st)
+	}
+	if err := m.Restore(); err != nil {
+		return err
+	}
+	if err := r.repairMarker(st); err != nil {
+		return err
+	}
+	return r.loadState(st, false)
+}

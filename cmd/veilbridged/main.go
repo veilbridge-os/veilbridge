@@ -31,6 +31,21 @@ import (
 	"github.com/veilbridge-os/veilbridge/internal/core/mock"
 )
 
+func serviceLock() *os.File {
+	f, err := os.OpenFile("/var/run/veilbridge.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		log.Fatal(err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		if time.Now().After(deadline) {
+			log.Fatal("Stop the service first: /etc/init.d/veilbridge stop")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return f
+}
+
 func main() {
 	var (
 		configPath  = flag.String("config", config.DefaultPath, "path to the config file")
@@ -55,7 +70,14 @@ func main() {
 	release := flag.Bool("release-routing", false, "remove routing protection and allow direct traffic")
 	cleanup := flag.Bool("cleanup-awg", false, "remove owned module interfaces after service stop")
 	flag.Parse()
-	if *cleanup && flag.NFlag() == 1 && flag.NArg() == 0 {
+	if *cleanup && flag.NArg() == 0 && (flag.NFlag() == 1 || *force && flag.NFlag() == 2) {
+		defer serviceLock().Close()
+		if *force {
+			if err := openwrt.RemoveRouting(); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
 		if openwrt.CleanupModules() != nil {
 			log.Fatal("module cleanup failed")
 		}
@@ -90,6 +112,7 @@ func main() {
 	}
 	if *boot || *release {
 		if *release {
+			defer serviceLock().Close()
 			fmt.Fprintln(os.Stderr, "Warning: protected traffic will go directly to the internet.")
 			if !*force || *boot {
 				fmt.Fprintln(os.Stderr, "Use -release-routing -force alone to confirm.")
@@ -145,6 +168,7 @@ func main() {
 	}
 
 	if !*demo {
+		defer serviceLock().Close()
 		store.CleanupTemps()
 	}
 	doc, err := store.Load()

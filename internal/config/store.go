@@ -35,9 +35,14 @@ func (s *Store) Path() string { return s.path }
 
 // Load reads the document. If the file does not exist, it returns Default() and
 // no error — first run is not a failure.
-func (s *Store) Load() (*Document, error) {
+func (s *Store) Load() (*Document, error) { return s.load(true) }
+
+// A live tunnel must distinguish first-run defaults from an explicit deselection.
+func (s *Store) LoadSelection() (*Document, error) { return s.load(false) }
+
+func (s *Store) load(firstRun bool) (*Document, error) {
 	b, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
+	if firstRun && errors.Is(err, os.ErrNotExist) {
 		return Default(), nil
 	}
 	if err != nil {
@@ -45,12 +50,15 @@ func (s *Store) Load() (*Document, error) {
 	}
 	// An empty or whitespace-only file is first run, not corruption: a truncated
 	// write or an external `touch` must not wedge the daemon (same as missing).
-	if len(bytes.TrimSpace(b)) == 0 {
+	if firstRun && len(bytes.TrimSpace(b)) == 0 {
 		return Default(), nil
 	}
 	var d Document
 	if err := json.Unmarshal(b, &d); err != nil {
 		return nil, fmt.Errorf("config: parse %s: %w", s.path, err)
+	}
+	if !firstRun && d.Version != Version {
+		return nil, errors.New("config: missing or unsupported version")
 	}
 	if d.Version == "" {
 		d.Version = Version
@@ -125,17 +133,48 @@ var fileLocks sync.Map // path -> *sync.Mutex
 // other Update on the same file in between. If change returns an error,
 // nothing is written.
 func (s *Store) Update(change func(*Document) error) error {
+	return s.update(change, false)
+}
+
+// RestoreBackup allows a complete replacement over syntactically broken JSON.
+func (s *Store) RestoreBackup(change func(*Document) error) error {
+	return s.update(change, true)
+}
+
+func (s *Store) update(change func(*Document) error, repair bool) error {
 	mu := s.mutex()
 	mu.Lock()
 	defer mu.Unlock()
 	d, err := s.Load()
-	if err != nil {
+	if _, broken := errors.AsType[*json.SyntaxError](err); repair && broken {
+		d = Default()
+	} else if err != nil {
 		return err
 	}
 	if err := change(d); err != nil {
 		return err
 	}
 	return s.Save(d)
+}
+
+func (d *Document) ValidateBackup() error {
+	if err := d.SingleExit(); err != nil {
+		return err
+	}
+	if _, err := bcrypt.Cost([]byte(d.Settings.PasswordHash)); err != nil || d.Version != Version {
+		return errors.New("invalid backup")
+	}
+	ids := map[string]bool{}
+	for _, node := range d.Nodes {
+		if node.ID == "" || ids[node.ID] {
+			return errors.New("invalid profile ID")
+		}
+		ids[node.ID] = true
+	}
+	if id := d.Settings.ActiveNodeID; id != "" && !ids[id] {
+		return errors.New("unknown active profile")
+	}
+	return nil
 }
 
 // SetPassword stores the bcrypt hash of password in the document's settings.

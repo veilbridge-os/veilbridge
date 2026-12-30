@@ -58,6 +58,8 @@ type Settings struct {
 	PasswordHash string `json:"passwordHash,omitempty"`
 	// ActiveNodeID is the node currently selected as egress, "" if none.
 	ActiveNodeID string `json:"activeNodeID,omitempty"`
+	// SecondNodeID is independent of the primary selection.
+	SecondNodeID string `json:"secondNodeID,omitempty"`
 	// ListenAddr for the HTTP API, e.g. ":8080".
 	ListenAddr string `json:"listenAddr,omitempty"`
 }
@@ -73,6 +75,14 @@ type Document struct {
 	// does something, never because a device appeared — so the list costs
 	// the flash nothing while phones come and go.
 	Devices []core.DeviceNote `json:"devices,omitempty"`
+}
+
+// SingleExit protects old operations against overwriting a newer selection.
+func (d *Document) SingleExit() error {
+	if d.Settings.SecondNodeID != "" {
+		return core.ErrMultipleExits
+	}
+	return core.SingleExitRules(d.Routes)
 }
 
 // MaxDeviceNotes bounds the list: phones that change their private address

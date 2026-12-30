@@ -1032,6 +1032,8 @@ components:
         handshakeAgeSec:
           format: int64
           type: integer
+        ipv6Unavailable:
+          type: boolean
         lastError:
           type: string
         nodeId:
@@ -1062,6 +1064,105 @@ components:
           $ref: "#/components/schemas/NodeStatus"
       required:
         - node
+      type: object
+    Pair:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/Pair.json
+          format: uri
+          readOnly: true
+          type: string
+        action:
+          type: string
+        activeNodeID:
+          type: string
+        draft:
+          items:
+            $ref: "#/components/schemas/RouteRule"
+          type:
+            - array
+            - "null"
+        fault:
+          type: string
+        live:
+          description: Installed profiles by slot, not proof of reachability.
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        probe:
+          $ref: "#/components/schemas/RouteProbe"
+        reachability:
+          description: "Per slot: unknown until detected unavailable. A route is not an end-to-end test."
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        rules:
+          items:
+            $ref: "#/components/schemas/RouteRule"
+          type:
+            - array
+            - "null"
+        secondNodeID:
+          type: string
+        target:
+          type: string
+        token:
+          type: string
+        version:
+          type: string
+      type: object
+    PairRequest:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - /api/v1/schemas/PairRequest.json
+          format: uri
+          readOnly: true
+          type: string
+        action:
+          enum:
+            - apply
+            - draft
+            - main
+            - second
+            - keep
+            - undo
+            - probe
+          type: string
+        activeNodeID:
+          type: string
+        removedRuleIDs:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        rules:
+          items:
+            $ref: "#/components/schemas/RouteRule"
+          type:
+            - array
+            - "null"
+        secondNodeID:
+          type: string
+        target:
+          type: string
+        token:
+          type: string
+        version:
+          type: string
+      required:
+        - action
+        - version
       type: object
     PathProbe:
       additionalProperties: false
@@ -1368,6 +1469,8 @@ components:
           format: uri
           readOnly: true
           type: string
+        exitNodeID:
+          type: string
         id:
           type: string
         kind:
@@ -1492,6 +1595,8 @@ components:
     RuleStatus:
       additionalProperties: false
       properties:
+        exitNodeID:
+          type: string
         id:
           type: string
         kind:
@@ -3692,6 +3797,53 @@ paths:
       summary: Fresh status for one node
       tags:
         - nodes
+  /pair:
+    get:
+      operationId: readPair
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pair"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearerAuth: []
+      summary: Read tunnel policy and slot state
+      tags:
+        - routes
+    post:
+      operationId: pair
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PairRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pair"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - bearerAuth: []
+      summary: Change policy or probe a route. After 409 reload GET /pair before deciding. outcome_unknown may have committed.
+      tags:
+        - routes
   /routes:
     get:
       operationId: listRoutes
