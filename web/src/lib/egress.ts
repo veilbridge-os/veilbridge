@@ -209,7 +209,25 @@ export const offloadingError = (reason?: string) => reason === 'flow-offloading'
 /** What happens to the traffic of the devices. A rule in the state "active" is
  * a route the kernel chose: the sentences say where the router sends the
  * traffic, and leave its arrival to the tunnel's own state. */
-export function devicesSaid(st: RulesStatus | null, tunnel: TunnelState): Said {
+export function expectedV6(r: RuleStatus, row?: NodeWithStatus) {
+  return (
+    row?.status?.active &&
+    row.status.ipv6Unavailable &&
+    !row.status.lastError &&
+    r.value.includes(':') &&
+    r.target === 'tunnel' &&
+    r.state === 'blocked' &&
+    r.reason === 'outsideConnection' &&
+    !!r.paths?.length &&
+    r.paths.every((p) => p.via === 'blocked' && !p.rule)
+  )
+}
+
+export function devicesSaid(
+  st: RulesStatus | null,
+  tunnel: TunnelState,
+  row?: NodeWithStatus,
+): Said {
   if (!st) return { type: 'warning', key: 'tiles.devicesUnknown' }
   if (st.protection) return { type: 'error', key: 'tiles.devicesProtected' }
   const all = (st.rules ?? []).filter((r) => r.kind === 'subnet')
@@ -228,7 +246,15 @@ export function devicesSaid(st: RulesStatus | null, tunnel: TunnelState): Said {
     return { type: 'warning', key: 'tiles.devicesUnapplied', tech: st.applyError }
   if (!uses && !flow) return { type: 'warning', key: 'tiles.devicesDirect' }
 
-  const blocked = through.filter((r) => r.state === 'blocked').length
+  const expected = row?.node.id === st.connection.nodeId ? row : undefined
+  if (
+    expected?.status?.ipv6Unavailable &&
+    through.some(
+      (r) => r.value.includes(':') && r.paths?.some((p) => !p.rule && p.via !== 'blocked'),
+    )
+  )
+    return { type: 'error', key: 'pair.alarm' }
+  const blocked = through.filter((r) => r.state === 'blocked' && !expectedV6(r, expected)).length
   if (blocked)
     return {
       type: 'error',
@@ -237,6 +263,13 @@ export function devicesSaid(st: RulesStatus | null, tunnel: TunnelState): Said {
       count: blocked,
     }
   if (tunnel === 'silent') return { type: 'error', key: 'tiles.devicesSilent' }
+  if (
+    through.some((r) => expectedV6(r, expected)) &&
+    through.every((r) => expectedV6(r, expected) || works(r)) &&
+    !flow &&
+    !st.offloading
+  )
+    return { type: 'info', key: 'pair.v6', params: { name: expected?.node.name ?? '' } }
   const working = through.filter(works).length
   // A rule another one decides is no trouble; one the router cannot answer for,
   // or whose traffic leaks, is, whatever the wide rule beside it does.

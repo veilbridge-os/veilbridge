@@ -6,7 +6,7 @@
 // the two addresses that differ, or to the note that there is only one, and a
 // tile with nothing to fill it is not drawn at all — the unfillable ones are
 // listed in one honest block instead.
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowReactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -30,6 +30,7 @@ import {
   type TunnelState,
   tunnelState,
 } from '@/lib/egress'
+import { delivery, familyVerdict, PairSession } from '@/lib/pair'
 import { askPath } from '@/lib/probe'
 import { useLive } from '@/stores/live'
 
@@ -78,11 +79,37 @@ async function loadWan() {
     if (wanState.value !== 'ok') wanState.value = 'failed'
   }
 }
+const pair = shallowReactive(new PairSession(api.pair, api.command))
+const dual = computed(() => !!pair.state.secondNodeID)
+const exits = computed(() => pair.selected(nodes.value ?? []))
+const stalePair = computed(() => pair.stale || stale.value || nodesFailed.value)
+const family = ref<Record<string, string>>({})
+let generation = 0
 async function loadNodes() {
+  const request = ++generation
   try {
-    nodes.value = await api.listNodes()
+    const [rows] = await Promise.all([api.listNodes(), pair.read()])
+    if (request !== generation) return
+    nodes.value = rows
+    family.value = {}
     nodesFailed.value = false
+    if (dual.value && !pair.stale && pair.state.action !== 'trial') {
+      for (const [i, row] of exits.value.entries()) {
+        if (!row.status?.ipv6Unavailable || !pair.state.live?.includes(row.node.id)) continue
+        const rule = pair.routes(row.node.id, i).find((r) => r.value.includes(':'))
+        if (!rule) continue
+        const cmd = {
+          action: 'probe' as const,
+          target: rule.value === '::/0' ? '2001:db8::1' : (rule.value.split('/')[0] ?? ''),
+          version: pair.state.version ?? '',
+        }
+        const result = await api.command(cmd).catch(() => null)
+        if (request !== generation) return
+        family.value[row.node.id] = familyVerdict(row, rule, result?.probe) ?? 'unknown'
+      }
+    }
   } catch (e) {
+    if (request !== generation) return
     nodesFailed.value = true
     // The router answered and could not tell: the old list, with its "5
     // seconds ago", is no longer known. With no link the banner says it.
@@ -153,17 +180,30 @@ const tunnel = computed(() =>
   }),
 )
 const exit = computed(() =>
-  exitSaid(tunnel.value, activeStatus.value, !!system.value?.wanIP, system.value?.egressCheck),
+  tunnel.value === 'up' && delivery(activeStatus.value, stalePair.value) !== 'nodes.working'
+    ? ({ type: 'info', key: 'pair.unverified' } as Said)
+    : exitSaid(tunnel.value, activeStatus.value, !!system.value?.wanIP, system.value?.egressCheck),
 )
 /** Without nodes the first thing to do is to add one: the rules are mentioned
  * only when there are some. */
 const protection = computed(() => !!rules.value?.protection)
 const traffic = computed(() => {
   if (!rulesLoaded.value || (!protection.value && tunnel.value === 'loading')) return null
-  const said = devicesSaid(rules.value, tunnel.value)
+  const said = devicesSaid(
+    rules.value,
+    tunnel.value,
+    stalePair.value ? undefined : activeNode.value,
+  )
   return tunnel.value === 'none' && said.key === 'tiles.devicesDirect' ? null : said
 })
 /** Said once: the sentence above the footer may be about it already. */
+function badge(row: NodeWithStatus) {
+  const current = pair.badge(row, stalePair.value)
+  if (current === 'pair.stale') return current
+  if (family.value[row.node.id] === 'alarm') return 'pair.alarm'
+  if (family.value[row.node.id] === 'unknown') return 'pair.unverified'
+  return current
+}
 const showHandshake = computed(
   () => ['up', 'past', 'checking'].includes(tunnel.value) && !statusUnread(activeStatus.value),
 )
@@ -231,10 +271,18 @@ interface Mark {
 }
 const tunnelMark = computed<Mark | null>(() => {
   // With no link nothing is known about now, and the banner above says so.
-  if (stale.value) return null
+  if (stalePair.value || dual.value) return null
+  if (traffic.value?.type === 'error') return null
+  if (
+    (tunnel.value === 'blind' || traffic.value?.key === 'pair.v6') &&
+    delivery(activeStatus.value, false) === 'nodes.working' &&
+    rules.value?.rules?.some((r) => r.value === '0.0.0.0/0' && r.state === 'active')
+  )
+    return { type: 'success', icon: 'check', word: t('nodes.working') }
   switch (tunnel.value) {
     case 'up':
-      return { type: 'success', icon: 'check', word: t('dashboard.tunnelUp') }
+      if (delivery(activeStatus.value, false) !== 'nodes.working') return null
+      return { type: 'success', icon: 'check', word: t('nodes.working') }
     case 'past':
       return { type: 'danger', icon: 'alert', word: t('tiles.pastTunnel') }
     case 'silent':
@@ -330,6 +378,7 @@ const cpu = computed(() => {
 })
 
 async function checkPath() {
+  if (dual.value) return router.push('/routes')
   probing.value = true
   probedTunnel.value = tunnel.value
   probe.value = null
@@ -353,7 +402,7 @@ async function checkPath() {
       <el-tag v-if="rulesLoaded && !protection && !loading && tunnelMark" disable-transitions :type="tunnelMark.type">
         <VbIcon :name="tunnelMark.icon" size="sm" />{{ tunnelMark.word }}
       </el-tag>
-      <el-button v-if="!protection" type="primary" :loading="probing" class="vb-dash__probe" @click="checkPath">
+      <el-button v-if="!protection || dual" type="primary" :loading="probing" class="vb-dash__probe" @click="checkPath">
         <VbIcon v-if="!probing" name="target" size="sm" class="vb-dash__btnico" />
         {{ probing ? t('tiles.checking') : t('tiles.checkPath') }}
       </el-button>
@@ -363,7 +412,7 @@ async function checkPath() {
          interface), not the path of the local network's traffic — so its
          verdict is said about the tunnel and nothing more (#49, D-79/D-83). -->
     <el-alert
-      v-if="!protection && probe"
+      v-if="!dual && !protection && probe"
       class="vb-dash__result"
       :type="probeVerdict.type"
       :title="t(probeVerdict.key)"
@@ -390,6 +439,7 @@ async function checkPath() {
       </p>
     </el-alert>
 
+        <div class="vb-tile--full"><template v-if="!stalePair && !protection && pair.state.rules?.length && pair.state.fault!=='routing fault'"><template v-for="v6 in [false,true]" :key="String(v6)"><el-alert v-if="pair.fallback(v6)" type="warning" :closable="false" :title="t(pair.directLabel(v6),{family:v6?'IPv6':'IPv4'})"/></template></template></div>
     <div v-if="loading" class="vb-grid">
       <el-card v-for="i in 6" :key="i" class="vb-tile" shadow="never">
         <el-skeleton :rows="3" animated />
@@ -397,8 +447,37 @@ async function checkPath() {
     </div>
 
     <div v-else class="vb-grid" :class="{ 'is-stale': stale }">
+      <template v-if="dual">
+        <div class="vb-tile--full exits">
+        <el-card v-for="(row,i) in exits" :key="row.node.id" class="vb-tile vb-tile--wide side" shadow="never">
+          <div class="vb-tile__head">
+            <VbIcon name="node" class="vb-tile__ico"/>
+            <h2 class="vb-tile__title">{{ row.node.name }}</h2>
+            <el-tag :type="badge(row)==='nodes.working'?'success':['pair.silent','pair.alarm','routes.stateBlocked'].includes(badge(row))?'danger':'info'">{{ t(badge(row)) }}</el-tag>
+          </div>
+          <small>{{ t(i?'pair.second':'pair.primary') }}</small>
+          <p v-if="pair.routes(row.node.id,i).length"><strong>{{ pair.coverage(row,i,t('pair.all')) }}</strong></p>
+          <p v-else>{{ t('pair.empty',{name:row.node.name}) }}</p>
+          <p v-if="family[row.node.id]==='closed' && !stalePair && badge(row)==='nodes.working'">{{ t('pair.v6',{name:row.node.name}) }}</p>
+          <p v-if="pair.exceptions(row.node.id,i).length">{{ t('pair.direct') }} {{ pair.exceptions(row.node.id,i).map(r=>r.value).join(', ') }}</p>
+          <p v-if="badge(row)==='pair.silent'" class="alarm">{{ t('pair.isolated') }}</p>
+          <p v-if="row.status?.dnsWarning">{{ t('nodes.dnsWarning') }}</p>
+          <div v-if="!stalePair && row.status" class="facts">
+            <span>{{ t('pair.last') }}<br> {{ row.status.handshakeAgeSec<0?t('nodes.never'):t('nodes.ago',{n:row.status.handshakeAgeSec}) }}</span>
+            <span>{{ t('pair.rx') }}<br>{{ fmtTraffic(row.status.rxBytes) }}</span>
+            <span>{{ t('pair.tx') }}<br>{{ fmtTraffic(row.status.txBytes) }}</span>
+          </div>
+        </el-card>
+        </div>
+        <div class="vb-tile--full">
+          <p v-if="pair.state.action==='trial'">{{ t('pair.rollback') }}</p>
+          <p v-if="!pair.clean">{{ t('routes.bannerUnappliedTitle') }}</p>
+          <el-button @click="router.push('/nodes')">{{ t('nav.nodes') }}</el-button>
+          <el-button @click="router.push('/routes')">{{ t('shell.rules') }}</el-button>
+        </div>
+      </template>
       <el-alert
-        v-if="protection"
+        v-else-if="protection"
         class="vb-tile--full vb-dash__shut"
         type="error"
         :closable="false"
@@ -421,7 +500,7 @@ async function checkPath() {
         <div class="vb-tile__head">
           <VbIcon name="globe" class="vb-tile__ico" />
           <h2 class="vb-tile__title">{{ t('tiles.egress') }}</h2>
-          <el-tag v-if="tunnel === 'up' && activeNode" :type="stale ? 'info' : 'success'">
+          <el-tag v-if="tunnel === 'up' && activeNode && delivery(activeStatus,stalePair)==='nodes.working'" :type="stale ? 'info' : 'success'">
             {{ t('tiles.via', { node: activeNode.node.name }) }}
           </el-tag>
           <RouterLink class="vb-tile__go" to="/nodes" :aria-label="t('tiles.open', { screen: t('nav.nodes') })">
@@ -636,7 +715,7 @@ async function checkPath() {
       </el-card>
 
       <el-card
-        v-if="nodes?.length"
+        v-if="nodes?.length && !dual"
         class="vb-tile vb-tile--wide"
         :class="{ 'vb-tile--full': !devices?.traffic }"
         shadow="never"
@@ -658,7 +737,7 @@ async function checkPath() {
             <!-- The router remembers handshakes of the running node only: about the
                  others there is nothing to say. -->
             <span class="vb-nodes__hs">{{ rowHandshake(row) }}</span>
-            <el-tag :type="row.status?.active && !stale && !protection ? 'success' : 'info'" class="vb-nodes__tag">
+            <el-tag :type="delivery(row.status,stalePair)==='nodes.working' && !protection ? 'success' : 'info'" class="vb-nodes__tag">
               {{ row.status?.active ? t('tiles.active') : t('tiles.standby') }}
             </el-tag>
           </li>
@@ -712,6 +791,18 @@ async function checkPath() {
 </template>
 
 <style scoped>
+.exits {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:16px}
+.vb-tile--full:empty {display:none}
+.exits .side {grid-column:auto;overflow-wrap:anywhere;min-width:0}
+.side .el-tag {margin-left:auto}
+.facts {display:flex;justify-content:space-between;font-size:13px;border-top:1px solid var(--vb-border);padding-top:12px}
+.side .vb-tile__head,.side .vb-tile__foot { flex-wrap:wrap }
+.side .vb-tile__title { text-transform:none; font-size:17px; color:var(--vb-text);letter-spacing:normal;line-height:24px }
+.alarm {color:var(--el-color-danger)}
+.side small {display:block;border-bottom:1px solid var(--vb-border);padding-bottom:12px}
+.vb-tile--full:has(.el-alert) {margin-bottom:16px}
+.side p { margin:10px 0 }
+@media(max-width:768px){.vb-dash .el-button{min-height:44px}}
 .vb-dash {
   container-type: inline-size;
 }
@@ -724,7 +815,7 @@ async function checkPath() {
 }
 .vb-dash__head h1 {
   margin: 0;
-  font-size: 24px;
+  font-size: 22px;
 }
 .vb-dash__head :deep(.el-tag__content) {
   display: inline-flex;

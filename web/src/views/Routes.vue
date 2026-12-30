@@ -16,8 +16,9 @@
 // A rule applies at once, without the apply bar: it does not touch the
 // router's own settings and cannot cut the panel off (only the traffic of the
 // devices is marked, not the traffic to the router).
+
 import { ElMessageBox } from 'element-plus'
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowReactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ApiError,
@@ -31,14 +32,18 @@ import {
 import VbFailed from '@/components/VbFailed.vue'
 import VbField from '@/components/VbField.vue'
 import VbIcon from '@/components/VbIcon.vue'
-import { offloadingError } from '@/lib/egress'
+import { expectedV6, offloadingError } from '@/lib/egress'
+import { preview } from '@/lib/network'
+import { PairSession } from '@/lib/pair'
 import { defaultPair, waitingRow } from '@/lib/ruleRow'
 import { useLive } from '@/stores/live'
+import PairRules from './PairRules.vue'
 
 const { t, locale } = useI18n()
 const { stale, lastUpdate } = useLive()
 
 const st = ref<RulesStatus | null>(null)
+const recovery = ref('')
 const loaded = ref(false)
 const loadError = ref('')
 
@@ -50,13 +55,44 @@ const words = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** Counts the status requests: an answer that a later request has overtaken
  * (the poll racing an action's own reload) is dropped. */
 let asked = 0
+const active = ref<Awaited<ReturnType<typeof api.listNodes>>[number]>()
+const session = shallowReactive(new PairSession(api.pair, api.command))
 
+function content(key: string) {
+  const [id, rules] = JSON.parse(key)
+  return JSON.stringify([
+    id,
+    rules?.map((r: RuleStatus) => [r.id, r.kind, r.value, r.target, r.exitNodeID, r.note]),
+  ])
+}
+const uncertain = ref(false)
+async function readGuard() {
+  const s = await api.routesStatus().catch(() => null)
+  return s?.protection ? JSON.stringify([s.connection.nodeId, s.rules]) : ''
+}
+async function reread() {
+  if (actionError.value === t('plan.savedChanged')) actionError.value = ''
+  await load()
+}
 async function load() {
   const mine = ++asked
   try {
+    if (session.pending) return
+    await session.read()
+    if (session.state.secondNodeID) return
+    const key = session.stale ? await readGuard() : ''
+    if (mine !== asked) return
+    if (recovery.value && key && content(recovery.value) !== content(key))
+      actionError.value = t('plan.savedChanged')
+    recovery.value = key
+    if (session.stale) return
     const got = await api.routesStatus()
+    active.value = got.rules?.some((r) => r.reason === 'outsideConnection')
+      ? (await api.listNodes()).find((n) => n.node.id === got.connection.nodeId)
+      : undefined
     if (mine !== asked) return
     st.value = got
+    if (!got.protection && !got.unapplied && !got.error && !got.applyError) uncertain.value = false
     loadError.value = ''
   } catch (e) {
     if (mine === asked && !st.value) loadError.value = words(e)
@@ -221,7 +257,7 @@ function viewOf(r: RuleStatus): RowView {
   switch (r.state) {
     case 'active': {
       v.tag = 'success'
-      v.word = t('routes.stateOk')
+      v.word = t('nodes.active')
       const over = (r.overrides ?? [])
         .map((id) => rules.value.find((x) => x.id === id))
         .filter((x): x is RuleStatus => !!x)
@@ -243,6 +279,11 @@ function viewOf(r: RuleStatus): RowView {
       return v
     }
     case 'blocked': {
+      if (!stale.value && !st.value?.unapplied && expectedV6(r, active.value)) {
+        v.word = t('routes.stateBlocked')
+        v.why = t('pair.v6', { name: connName.value })
+        return v
+      }
       v.tag = 'danger'
       v.word = t('routes.stateBlocked')
       v.bad = true
@@ -252,7 +293,7 @@ function viewOf(r: RuleStatus): RowView {
         v.why = t('routes.whyNoConn')
         v.action = 'vpn'
       } else if (r.reason === 'outsideConnection' && /:[^/]*\/0+$/.test(r.value.trim())) {
-        v.why = t(paired(r) ? 'routes.noIPv6' : 'routes.noIPv6Single')
+        v.why = t('routes.whyBlocked')
       } else if (r.reason === 'outsideConnection') {
         v.why = nets.length
           ? t('routes.whyOutside', { name: connName.value, nets: list(nets) })
@@ -337,10 +378,18 @@ watch(unapplied, (now, was) => {
 async function applyNow() {
   working.value = 'apply'
   actionError.value = ''
+  let sent = false
+  uncertain.value = false
   try {
+    const key = recovery.value
+    if (session.stale && (!key || key !== (await readGuard()))) throw Error(t('plan.savedChanged'))
+    sent = true
     await api.applyRoutes()
   } catch (e) {
-    actionError.value = words(e)
+    if (sent && !(e instanceof ApiError)) uncertain.value = true
+    else
+      actionError.value =
+        e instanceof ApiError && e.status === 409 ? t('routes.bannerActionTitle') : words(e)
   } finally {
     await load()
     working.value = ''
@@ -352,12 +401,25 @@ const paired = (r: RuleStatus) => pair.value.includes(r.id)
 
 async function remove(r: RuleStatus) {
   const both = paired(r)
+  const deleting = (n: RuleStatus) => (both ? paired(n) : n.id === r.id)
+  const left = rules.value.filter((n) => !deleting(n))
+  for (const value of conn.value?.networks ?? []) {
+    if (!session.defaults(value)) left.push({ ...r, kind: 'subnet', target: 'tunnel', value })
+  }
+  let warn = false
+  const paths = rules.value
+    .filter((n) => deleting(n) && n.kind === 'subnet')
+    .map((n) => {
+      const { kind } = preview(n.value, left)
+      warn ||= kind !== 'tunnel'
+      return n.value + ' · ' + t('plan.' + kind, { name: connName.value })
+    })
   const question = both ? t('routes.removeBoth') : t('routes.confirmDelete', { value: r.value })
   try {
-    await ElMessageBox.confirm(question, t('routes.delete'), {
+    await ElMessageBox.confirm([question, ...paths].join(' '), t('routes.delete'), {
       confirmButtonText: t('routes.delete'),
       cancelButtonText: t('routes.cancel'),
-      type: 'warning',
+      type: warn ? 'warning' : 'info',
     })
   } catch {
     return
@@ -548,7 +610,9 @@ function pick(i: Intent) {
   clearErrors()
 }
 
+let opened = ''
 function openDialog(r?: RuleStatus) {
+  opened = session.selection
   clearErrors()
   editing.value = r?.value ?? ''
   if (r) {
@@ -589,6 +653,7 @@ async function save() {
   if (note) body.note = note
   saving.value = true
   try {
+    if (session.stale || opened !== session.selection) throw Error(t('plan.reopen'))
     if (form.id) await api.updateRoute(form.id, body)
     else if (form.intent === 'all') await api.whole('set', body.note)
     else await api.addRoute(body)
@@ -754,7 +819,16 @@ async function checkRow(r: RuleStatus, target?: string) {
 </script>
 
 <template>
-  <section class="vb-rr">
+  <el-alert v-if="uncertain" type="warning" :closable="false" :title="t('pair.unknown')" />
+  <PairRules v-if="session.state.secondNodeID" :session="session" @retry="load" />
+  <section v-else-if="loaded && session.stale" class="vb-rr">
+    <h1>{{ t('routes.title') }}</h1>
+    <el-alert type="error" :closable="false" :title="t(recovery ? 'plan.guard' : 'plan.unread')" />
+    <p v-if="actionError" role="alert">{{ actionError }}</p>
+    <el-button :disabled="!!working" @click="reread">{{ t('plan.reread') }}</el-button>
+    <el-button v-if="recovery" :loading="!!working" @click="applyNow">{{ t('routes.applyAgain') }}</el-button>
+  </section>
+  <section v-else class="vb-rr">
     <header class="vb-rr__head">
       <h1>{{ t('routes.title') }}</h1>
       <el-tag v-if="stale && dataFrom" size="small" type="info">
@@ -940,8 +1014,7 @@ async function checkRow(r: RuleStatus, target?: string) {
                   <el-tag size="small" :type="view(r).tag">{{ view(r).word }}</el-tag>
                 </span>
                 <span class="vb-rr__net" role="cell">
-                  <span class="vb-mono vb-rr__dest">{{ r.value }}</span>
-                  <span v-if="paired(r)" class="vb-rr__zn">{{ t('routes.intent_all') }}</span>
+                  <span class="vb-mono vb-rr__dest">{{ session.defaults(r.value)?t('pair.all')+', '+(r.value.includes(':')?'IPv6':'IPv4'):r.value }}</span>
                   <span v-if="r.kind === 'domain'" class="vb-rr__zn">{{ t('routes.domainMark') }}</span>
                 </span>
                 <span class="vb-rr__to" role="cell">
@@ -1132,6 +1205,9 @@ async function checkRow(r: RuleStatus, target?: string) {
   align-items: center;
   flex-wrap: wrap;
 }
+.vb-rr > .el-button {margin:0;align-self:flex-start;min-height:44px}
+@media(max-width:480px){.vb-rr > .el-button{align-self:stretch}}
+.vb-rr > h1,
 .vb-rr__head h1 {
   margin: 0;
   font-size: 22px;

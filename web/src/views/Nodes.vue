@@ -1,30 +1,19 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ApiError, api, type NodeWithStatus } from '@/api/client'
 
+import VbIcon from '@/components/VbIcon.vue'
+import { useBytes } from '@/lib/bytes'
+import { PairSession } from '@/lib/pair'
+
+const { fmtTraffic } = useBytes()
 const { t } = useI18n()
 const nodes = ref<NodeWithStatus[]>([])
 const loading = ref(false)
 const busy = ref('')
 const connecting = ref('')
-const cancelling = ref('')
-let poll: ReturnType<typeof setInterval> | undefined
-
-async function cancelAttempt(id: string, token: string) {
-  if (cancelling.value) return
-  cancelling.value = token
-  try {
-    await api.cancelActivation(id, token)
-  } catch (e) {
-    if (!(e instanceof ApiError && e.status === 409)) complain(e)
-  } finally {
-    cancelling.value = ''
-    await refresh()
-  }
-}
-
 function statsFailed(row: NodeWithStatus) {
   return row.status?.lastError === 'cannot read tunnel statistics'
 }
@@ -73,15 +62,84 @@ function complain(e: unknown, what = '') {
   ElMessage.error(`${what}${reason((e as Error).message)}`)
 }
 
+const session = reactive(new PairSession(api.pair, api.command))
+const pair = computed(() => session.state)
+const dual = computed(() => !!pair.value.secondNodeID)
+const trial = computed(() => pair.value.action === 'trial')
+const locked = computed(() => !!busy.value || !!session.pending || session.stale || trial.value)
+const choice = ref<NodeWithStatus>()
+const reserved = ref('')
+let version: string | undefined
+const selected = computed(() => session.selected(nodes.value))
+const saved = computed(() => nodes.value.filter((n) => !selected.value.includes(n)))
+const pins = (id: string) => session.pins(id)
+const direct = computed(() => session.direct)
+const label = (row: NodeWithStatus) => session.badge(row)
+const previous = computed(() =>
+  [pair.value.activeNodeID, pair.value.secondNodeID].find((id, i) => id !== pair.value.live?.[i]),
+)
+const named = (id?: string) => nodes.value.find((n) => n.node.id === id)?.node.name
+const trialIndex = computed(() => (previous.value === pair.value.activeNodeID ? 0 : 1))
+function replacement(id: string, index: number) {
+  const other = selected.value[1 - index]
+  const text = [t('pair.break', { name: named(id) })]
+  if (!index && pair.value.rules?.some((r) => r.target === 'tunnel' && !r.exitNodeID))
+    text.push(t('pair.moves', { name: choice.value?.node.name }))
+  const bound = pair.value.rules?.filter((r) => r.exitNodeID === id).map((r) => r.value)
+  if (bound?.length) text.push(t('pair.bound', { nets: bound.join(', ') }))
+  if (index && choice.value && !session.routes(choice.value.node.id, index).length)
+    text.push(t('pair.empty', { name: choice.value.node.name }))
+  if (other) text.push(t('pair.stays', { name: other.node.name }))
+  return text.join(' ')
+}
+
+function choose(row: NodeWithStatus) {
+  if (!selected.value.length) return change(row.node.id, 'activate')
+  session.message = ''
+  version = pair.value.version
+  choice.value = row
+}
+const feedback = ref<HTMLElement>()
+function reveal(key: string, old: string) {
+  if (key && key !== 'pair.switching' && old !== 'pair.rollback') feedback.value?.scrollIntoView()
+}
+watch(() => session.message, reveal, { flush: 'post' })
+async function submit(action: 'apply' | 'main' | 'second' | 'keep' | 'undo') {
+  const target = choice.value?.node.id
+  choice.value = undefined
+  notice.value = ''
+  if (target && version !== pair.value.version) {
+    session.message = 'pair.changed'
+    return refresh()
+  }
+  if (action === 'main' && !dual.value && target) return change(target, 'activate')
+  const decision = action === 'keep' || action === 'undo'
+  const command =
+    action === 'apply'
+      ? {
+          activeNodeID: selected.value[0]?.node.id,
+          secondNodeID: target,
+          rules: pair.value.draft ?? [],
+        }
+      : decision
+        ? { token: session.token }
+        : { target }
+  await session.send({ action, ...command }, decision ? pair.value.version : version)
+  await refresh()
+}
+
 let revision = 0
 async function refresh() {
   const request = ++revision
   loading.value = true
   try {
-    const result = await api.listNodes()
+    const [result] = await Promise.all([api.listNodes(), session.read()])
     if (request === revision) nodes.value = result
   } catch (e) {
-    if (request === revision) complain(e)
+    if (request === revision) {
+      session.stale = true
+      complain(e)
+    }
   } finally {
     if (request === revision) loading.value = false
   }
@@ -89,6 +147,7 @@ async function refresh() {
 
 async function doImport() {
   if (!confText.value.trim() || busy.value) return
+  session.message = ''
   busy.value = 'import'
   try {
     await api.importConfig(confText.value)
@@ -108,15 +167,13 @@ async function change(id: string, action: 'activate' | 'deactivate' | 'remove') 
   // A confirmed removal takes precedence over an outstanding list request.
   revision++
   notice.value = ''
+  session.message = ''
   busy.value = id
   try {
     if (action === 'activate') {
       connecting.value = id
-      poll = setInterval(() => {
-        if (!loading.value && !cancelling.value) refresh()
-      }, 400)
       await api.activateNode(id)
-      notice.value = t('nodes.activated')
+      notice.value = ''
     } else if (action === 'deactivate') {
       await api.deactivateNode(id)
     } else {
@@ -129,7 +186,6 @@ async function change(id: string, action: 'activate' | 'deactivate' | 'remove') 
         : reason((e as Error).message)
     else complain(e)
   } finally {
-    clearInterval(poll)
     connecting.value = ''
     await refresh()
     if (nodes.value.find((row) => row.node.id === id)?.status?.lastError) notice.value = ''
@@ -138,6 +194,13 @@ async function change(id: string, action: 'activate' | 'deactivate' | 'remove') 
 }
 
 async function remove(id: string) {
+  if (pins(id).length) {
+    reserved.value = pins(id)
+      .map((r) => r.value)
+      .filter((v, i, all) => all.indexOf(v) === i)
+      .join(', ')
+    return
+  }
   confirming.value = true
   try {
     await ElMessageBox.confirm(t('nodes.confirmRemove'), t('nodes.confirm'), {
@@ -158,6 +221,7 @@ function handshake(row: NodeWithStatus): string {
 }
 
 function state(row: NodeWithStatus) {
+  if (dual.value && selected.value.includes(row)) return t(label(row))
   if (row.status?.attemptId || connecting.value === row.node.id)
     return t('nodes.connecting', { name: row.node.name })
   if (statsFailed(row)) return t('nodes.statsError')
@@ -165,15 +229,24 @@ function state(row: NodeWithStatus) {
   if (!row.status?.active) return t('nodes.off')
   const age = row.status.handshakeAgeSec
   if (age < 0) return t('nodes.waiting')
-  if (age >= 180) return t('nodes.stale')
-  return row.status.dataConfirmed ? t('nodes.working') : t('nodes.pending')
+  return t(label(row))
 }
 
 onMounted(() => {
   refresh()
   timer = setInterval(() => {
-    if (busy.value || loading.value || importOpen.value || confirming.value) return
     if (
+      choice.value ||
+      busy.value ||
+      session.pending ||
+      loading.value ||
+      importOpen.value ||
+      confirming.value
+    )
+      return
+    if (
+      dual.value ||
+      session.stale ||
       nodes.value.some(
         (row) =>
           row.status?.restoring || row.status?.active || row.status?.attemptId || statsFailed(row),
@@ -186,38 +259,101 @@ onMounted(() => {
 })
 onUnmounted(() => {
   clearInterval(timer)
-  clearInterval(poll)
 })
 </script>
 
 <template>
+  <h1>{{ t('nav.nodes') }}</h1>
   <div class="actions">
-    <el-button type="primary" :disabled="!!busy || loading" @click="importOpen = true">{{ t('nodes.importConfig') }}</el-button>
-    <el-button @click="refresh" :disabled="!!busy" :loading="loading">{{ t('nodes.refresh') }}</el-button>
+    <el-button type="primary" :disabled="locked || loading" @click="importOpen = true">{{ t('nodes.importConfig') }}</el-button>
+    <el-button @click="refresh" :disabled="!!busy || !!session.pending" :loading="loading">{{ t('nodes.refresh') }}</el-button>
   </div>
   <p v-if="notice" role="status">{{ notice }}</p>
   <p v-if="!loading && !nodes.length">{{ t('nodes.empty') }}</p>
-  <article v-for="row in nodes" :key="row.node.id">
-    <div>
-      <strong>{{ row.node.name === 'amneziawg-node' ? row.node.endpoint : row.node.name }} · {{ row.node.id.slice(-4) }}</strong>
-      <div role="status">{{ state(row) }}</div>
-      <div v-if="row.status?.driver">
-        {{ row.status.driver === 'module' ? t('nodes.moduleDriver') : t('nodes.goDriver') }}
-        <span v-if="row.status.fallback"> · {{ t(`nodes.fallback.${row.status.fallback}`) }}</span>
-      </div>
-      <div v-for="item in row.node.warnings" :key="item">{{ warning(item) }}</div>
-      <div v-if="row.status?.dnsWarning">{{ t('nodes.dnsWarning') }}</div>
-      <el-button v-if="row.status?.previousId && !row.status.dataConfirmed && nodes.some(n => n.node.id === row.status?.previousId)" :disabled="!!busy || loading" @click="change(row.status.previousId, 'activate')">{{ t('nodes.back') }}</el-button>
-      <small v-if="row.status?.active && !statsFailed(row)">{{ t('nodes.handshake') }} · {{ handshake(row) }}</small>
-      <p v-if="row.status?.lastError" class="failure">{{ reason(row.status.lastError) }}</p>
-    </div>
-    <div class="actions">
-      <el-button v-if="row.status?.attemptId" :loading="cancelling === row.status.attemptId" @click="cancelAttempt(row.node.id, row.status.attemptId)">{{ t('nodes.cancelAttempt') }}</el-button>
-      <el-button v-else-if="row.status?.active || row.status?.restoring || statsFailed(row)" :disabled="!!busy || loading" @click="change(row.node.id, 'deactivate')">{{ t('nodes.deactivate') }}</el-button>
-      <el-button v-else type="primary" :disabled="!!busy || loading" @click="change(row.node.id, 'activate')">{{ busy === row.node.id ? t('nodes.checking') : t('nodes.activate') }}</el-button>
-      <el-button type="danger" plain :disabled="!!busy || loading" @click="remove(row.node.id)">{{ t('nodes.remove') }}</el-button>
+  <p v-if="session.pending" role="status">{{ t('pair.switching') }}</p>
+  <p ref="feedback" style="scroll-margin-top:80px" v-if="(!loading && session.stale) || (session.message && session.message !== 'pair.rollback')" role="alert">{{ t(session.message === 'pair.unknown' ? session.message : session.stale ? 'pair.stale' : session.message) }}</p>
+  <p v-if="pair.fault === 'routing fault' && !session.pending" role="alert">{{ t('pair.unverified') }}</p>
+  <article v-if="trial && !session.stale" class="trial">
+    <b>{{ named(previous) }} → {{ named(pair.live?.[trialIndex]) }}</b>
+    <strong>{{ t(session.token ? 'pair.trial' : 'pair.rollback') }}</strong>
+    <div v-if="session.token" class="actions">
+      <el-button type="primary" :disabled="!!session.pending || session.stale" @click="submit('keep')">{{ t('pair.keep') }}</el-button>
+      <el-button :disabled="!!session.pending || session.stale" @click="submit('undo')">{{ t('nodes.back') }}</el-button>
     </div>
   </article>
+<template v-if="!session.stale && pair.rules?.length && pair.fault!=='routing fault'"><template v-for="v6 in [false,true]" :key="String(v6)"><el-alert v-if="session.fallback(v6)" type="warning" :closable="false" :title="t(session.directLabel(v6),{family:v6?'IPv6':'IPv4'})"/></template></template>
+  <section class="cards">
+    <article v-for="(row, index) in selected" :key="row.node.id">
+      <header>
+        <VbIcon name="node" />
+        <div><strong>{{ row.node.name }}</strong><small>{{ t(index ? 'pair.second' : 'pair.primary') }}</small></div>
+        <el-tag :type="label(row)==='nodes.working'?'success':label(row)==='pair.silent'?'danger':'info'">{{ state(row) }}</el-tag>
+      </header>
+      <div v-if="label(row)==='pair.silent'" class="failure">{{ t('pair.isolated') }}</div>
+      <div v-if="session.routes(row.node.id,index).length">
+        <b>{{ session.coverage(row,index,t('pair.all')) }}</b>
+        <small v-if="row.status?.ipv6Unavailable">{{ t('plan.noV6') }}</small>
+        <small v-if="session.exceptions(row.node.id,index).length">{{ t('pair.direct') }} {{ session.exceptions(row.node.id,index).map(r => r.value).join(', ') }}</small>
+      </div>
+      <div v-else-if="dual">
+        {{ t('pair.empty',{name:row.node.name}) }}
+        <el-button style="display:block;margin-top:8px" :disabled="locked" @click="$router.push({path:'/routes',query:{node:row.node.id}})">{{ t('routes.add') }}</el-button>
+      </div>
+      <div class="metrics" v-if="row.status && !session.stale && !statsFailed(row)">
+        <span>{{ t('pair.last') }}<small>{{ handshake(row) }}</small></span>
+        <span>{{ t('pair.rx') }}<small>{{ fmtTraffic(row.status.rxBytes) }}</small></span>
+        <span>{{ t('pair.tx') }}<small>{{ fmtTraffic(row.status.txBytes) }}</small></span>
+      </div>
+      <small v-if="!dual && row.status?.driver">{{ t(row.status.driver === 'module' ? 'nodes.moduleDriver' : 'nodes.goDriver') }}
+        <span v-if="row.status.fallback"> · {{ t(`nodes.fallback.${row.status.fallback}`) }}</span>
+      </small>
+      <div v-for="item in row.node.warnings" :key="item">{{ warning(item) }}</div>
+      <div v-if="row.status?.dnsWarning">{{ t('nodes.dnsWarning') }}</div>
+      <p v-if="row.status?.lastError && label(row) !== 'pair.silent'" class="failure">{{ row.status.lastError === 'server not responding' ? t('pair.silent') : reason(row.status.lastError) }}</p>
+      <div class="actions" v-if="!dual">
+        <el-button v-if="row.status?.previousId && !row.status.dataConfirmed && nodes.some(n => n.node.id === row.status?.previousId)" :disabled="locked" @click="change(row.status.previousId, 'activate')">{{ t('nodes.back') }}</el-button>
+        <el-button :disabled="locked" @click="change(row.node.id, 'deactivate')">{{ t('nodes.deactivate') }}</el-button>
+        <el-button :disabled="locked || !!pins(row.node.id).length" @click="remove(row.node.id)">{{ t('nodes.remove') }}</el-button>
+      </div>
+    </article>
+  </section>
+  <div v-if="dual" class="actions"><el-button :disabled="locked" @click="$router.push('/routes?leave=1')">{{ t('pair.leave') }}</el-button></div>
+  <article v-if="saved.length" class="saved">
+    <strong>{{ t('pair.saved') }}</strong>
+    <section v-for="row in saved" :key="row.node.id">
+      <header><VbIcon name="node" /><b>{{ row.node.name }}</b><el-tag type="info">{{ session.pending === row.node.id ? t('nodes.checking') : state(row) }}</el-tag></header>
+      <small v-if="pins(row.node.id).length">{{ t('pair.closed') }} {{ [...new Set(pins(row.node.id).map(r=>r.value))].join(', ') }} <router-link class="vb-textact" to="/routes">{{ t('pair.rules') }}</router-link></small>
+      <div v-for="item in row.node.warnings" :key="item">{{ warning(item) }}</div>
+      <p v-if="row.status?.lastError" class="failure">{{ row.status.lastError === 'server not responding' ? t('pair.silent') : reason(row.status.lastError) }}</p>
+      <div class="actions">
+        <el-button type="primary" :disabled="locked" @click="choose(row)">{{ t('nodes.activate') }}</el-button>
+        <el-button :disabled="locked || !!pins(row.node.id).length" @click="remove(row.node.id)">{{ t('nodes.remove') }}</el-button>
+      </div>
+    </section>
+  </article>
+  <div v-if="nodes.length" class="actions">
+    <el-button @click="$router.push('/routes')">{{ t('pair.rules') }}</el-button>
+  </div>
+  <el-dialog destroy-on-close :model-value="!!choice" :title="choice ? t('pair.join', {name:choice.node.name}) : ''" width="min(480px, calc(100vw - 28px))" @close="choice = undefined">
+    <div v-if="choice" class="options">
+      <div>{{ t(dual ? 'pair.full' : 'pair.addHint',{name:choice.node.name}) }}</div>
+      <template v-if="!dual && session.clean">
+        <p>{{ t('pair.remains',{name:selected[0]?.node.name}) }}</p>
+        <el-button type="primary" :disabled="locked" @click="submit('apply')">{{ t('pair.together') }}</el-button>
+      </template>
+      <p v-if="!dual && !session.clean">{{ t('pair.review') }}</p>
+      <template v-for="(row,index) in selected" :key="row.node.id">
+        <p>{{ replacement(row.node.id,index) }}</p>
+        <el-button :disabled="locked" @click="submit(index ? 'second' : 'main')">{{ t('pair.replace',{name:row.node.name}) }}</el-button>
+      </template>
+      <small v-if="direct.length">{{ t('pair.direct') }} {{ direct.map(r=>r.value).join(', ') }}</small>
+      <el-button @click="choice=undefined">{{ t('routes.close') }}</el-button>
+    </div>
+  </el-dialog>
+  <el-dialog :model-value="!!reserved" :title="t('pair.reserved')" width="min(440px, calc(100vw - 28px))" @close="reserved=''">
+    <p>{{ t('pair.used') }} {{ reserved }}</p>
+    <router-link class="vb-textact" to="/routes">{{ t('pair.rules') }}</router-link>
+  </el-dialog>
 
   <el-dialog v-model="importOpen" @closed="confText = ''" :title="t('nodes.importTitle')" width="min(560px, calc(100vw - 24px))">
     <el-input
@@ -234,32 +370,42 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-article,
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.actions .el-button {
-  margin: 0;
-}
+h1 { font-size:22px; margin:0 0 16px }
+.el-alert + .cards { margin-top:16px }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr)); gap:16px }
 article {
-  justify-content: space-between;
-  padding: 18px 0;
-  border-bottom: 1px solid var(--el-border-color);
-  overflow-wrap: anywhere;
-  line-height: 1.6;
+  background:var(--vb-surface);
+  border:1px solid var(--vb-border);
+  border-radius:12px;
+  padding:18px;
+  line-height:1.55;
+  overflow-wrap:anywhere;
+  min-width:0;
 }
-article small {
-  display: block;
-  margin-top: 6px;
+article, .options { display:flex; flex-direction:column; gap:12px }
+.actions, header, .metrics { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+header { display:grid; grid-template-columns:auto minmax(0,1fr) auto }
+header svg { color:var(--vb-accent); font-size:20px }
+strong { font-size:17px }
+small { display:block; font-size:13px; color:var(--vb-muted) }
+.metrics { justify-content:space-between; color:var(--vb-muted); font-size:12px }
+.metrics small { color:var(--vb-text); font-size:14px }
+.cards header { padding-bottom:12px; border-bottom:1px solid var(--vb-border) }
+.saved section,.options p { margin:0; padding-top:14px; border-top:1px solid var(--vb-border) }
+article,.actions,.cards { margin-bottom:16px }
+.cards article { margin:0 }
+article .actions { margin:12px 0 0 }
+.options .el-button,.actions .el-button { margin:0; white-space:normal; height:auto; min-height:40px }
+.options .el-button { line-height:1.45; overflow-wrap:anywhere }
+.failure { margin:0; color:var(--el-color-danger) }
+.cards article {container-type:inline-size}
+@container (width < 420px){
+  .cards header { grid-template-columns:auto minmax(0,1fr);row-gap:6px }
+  .cards header .el-tag { grid-column:2; justify-self:start; max-width:100% }
 }
-article [role="status"] {
-  margin-bottom: 6px;
-}
-.failure {
-  margin: 0;
-  color: var(--el-color-danger);
+@media(max-width:768px){
+  article { padding:14px }
+  .options .el-button,.actions .el-button { min-height:44px }
+  .actions .el-button { flex:1 1 auto }
 }
 </style>

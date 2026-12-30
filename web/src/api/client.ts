@@ -167,6 +167,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const api = {
+  pair: () => request<components['schemas']['Pair']>('GET', '/pair'),
+  command: (body: components['schemas']['PairRequest']) =>
+    request<components['schemas']['Pair']>('POST', '/pair', body),
   async login(password: string): Promise<void> {
     const out = await request<{ token: string }>('POST', '/auth/login', { password })
     setToken(out.token)
