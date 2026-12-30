@@ -214,7 +214,7 @@ func TestHandshakeAndData(t *testing.T) {
 				t.Fatal("handshake refused")
 			}
 			st, err := e.Stats()
-			if err != nil || st.HandshakeAgeSec < 0 || !st.DNSWarning || st.DataConfirmed != tc.confirmed {
+			if err != nil || st.HandshakeAgeSec < 0 || st.DNSWarning != (tc.name == "silent") || st.DataConfirmed != tc.confirmed {
 				t.Fatal("wrong confirmation or DNS warning")
 			}
 			cfg.DNS = []string{"192.0.2.1"}
@@ -342,13 +342,13 @@ func TestSearchDomainWarning(t *testing.T) {
 					t.Fatal("start failed")
 				}
 				st, err := e.Stats()
-				if err != nil || st.DataConfirmed != (!restore && tc.reply) || st.DNSWarning != (!tc.reply && (!restore || tc.name == "missing")) {
+				if err != nil || st.DataConfirmed != (!restore && tc.reply) || st.DNSWarning != (!restore && tc.name == "silent") {
 					t.Fatal("wrong initial DNS or traffic status")
 				}
 				if restore {
 					d, _ := e.Dialer()
 					ok, warn := probeDNS(context.Background(), d, cfg)
-					if ok != tc.reply || warn == tc.reply {
+					if ok != tc.reply || warn != (tc.name == "silent") {
 						t.Fatal("wrong resolver result")
 					}
 					st, err = e.Stats()

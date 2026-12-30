@@ -54,7 +54,7 @@ func (t *trafficTun) start(ctx context.Context, dev *device.Device, d vpn.Dialer
 	}
 	peer.SendKeepalive()
 	if cfg.Restore {
-		t.dnsWarning = len(parseAddrs(cfg.DNS)) == 0
+		t.dnsWarning = false
 		return nil
 	}
 	deadline := time.Now().Add(30 * time.Second)
@@ -87,12 +87,11 @@ func ProbeDNS(ctx context.Context, d vpn.Dialer, c vpn.NodeConfig) (bool, bool) 
 	return probeDNS(ctx, d, c)
 }
 
-// A failed resolver is a warning, even if a later one works. Bound
-// total probe time regardless of the number of supplied resolvers.
+// Warn only if a datagram was sent and no matching reply arrived.
 func probeDNS(parent context.Context, d vpn.Dialer, cfg vpn.NodeConfig) (confirmed, warning bool) {
 	local, err := parseAddrOnly(cfg.Address)
 	if err != nil {
-		return false, true
+		return false, warning
 	}
 	ctx, cancel := context.WithTimeout(parent, 800*time.Millisecond)
 	defer cancel()
@@ -105,7 +104,6 @@ func probeDNS(parent context.Context, d vpn.Dialer, cfg vpn.NodeConfig) (confirm
 			continue
 		}
 		if addr == local || addr.Is4() != local.Is4() || !addr.IsGlobalUnicast() {
-			warning = true
 			continue
 		}
 		allowed := len(cfg.AllowedIPs) == 0
@@ -116,15 +114,17 @@ func probeDNS(parent context.Context, d vpn.Dialer, cfg vpn.NodeConfig) (confirm
 				break
 			}
 		}
-		if allowed && queryDNS(ctx, d, server) {
-			return true, warning
+		if !allowed {
+			continue
 		}
-		warning = true
+		if queryDNS(ctx, d, server, &warning) {
+			return true, false
+		}
 	}
-	return false, true
+	return false, warning
 }
 
-func queryDNS(ctx context.Context, d vpn.Dialer, server string) bool {
+func queryDNS(ctx context.Context, d vpn.Dialer, server string, sent *bool) bool {
 	conn, err := d.DialContext(ctx, "udp", net.JoinHostPort(server, "53"))
 	if err != nil {
 		return false
@@ -146,9 +146,10 @@ func queryDNS(ctx context.Context, d vpn.Dialer, server string) bool {
 	if conn.SetDeadline(deadline) != nil {
 		return false
 	}
-	if _, err := conn.Write(data); err != nil {
+	if n, err := conn.Write(data); err != nil || n != len(data) {
 		return false
 	}
+	*sent = true
 	var b [4096]byte
 	n, err := conn.Read(b[:])
 	var answer dnsmessage.Message
