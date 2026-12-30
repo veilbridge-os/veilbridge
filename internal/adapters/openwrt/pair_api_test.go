@@ -86,12 +86,12 @@ func TestPairProfileReferences(t *testing.T) {
 	m.snapshot = func() (appliedState, error) { return st, nil }
 	m.pair.applied = true
 	raw := strings.Replace(sampleConf, ":51820", ":51822", 1)
-	nodes, err := m.ImportConfig([]byte(raw))
+	nodes, err := m.ImportConfig("", []byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
 	free := nodes[0].ID
-	if _, err = m.ImportConfig([]byte(sampleConf)); err == nil {
+	if _, err = m.ImportConfig("", []byte(sampleConf)); err == nil {
 		t.Fatal("overwritten")
 	}
 	for _, id := range []string{first.ID, second} {
@@ -127,7 +127,7 @@ func TestTrialRejectsSharedKeyBeforeReservation(t *testing.T) {
 	if err := r.disk.replace(r.path(), encodeState(st), 0600); err != nil {
 		t.Fatal(err)
 	}
-	nodes, err := m.ImportConfig([]byte(strings.NewReplacer(":51820", ":51822", "Jc = 4", "").Replace(sampleConf)))
+	nodes, err := m.ImportConfig("", []byte(strings.NewReplacer(":51820", ":51822", "Jc = 4", "").Replace(sampleConf)))
 	if err != nil {
 		t.Fatal(err)
 	}

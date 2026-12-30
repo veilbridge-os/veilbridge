@@ -31,14 +31,14 @@ func TestPairEndpointHTTP(t *testing.T) {
 			}
 			m, store := newTestVPN(t, &fakeEngine{})
 			base := strings.Replace(sampleConf, "Jc = 4", "", 1)
-			main, err := m.ImportConfig([]byte(base))
+			main, err := m.ImportConfig("", []byte(base))
 			if err != nil {
 				t.Fatal(err)
 			}
 			first := main[0].ID
 			m.setUp(first)
 			raw := strings.Replace(base, "203.0.113.20:51820", host+":51821", 1)
-			nodes, err := m.ImportConfig([]byte(strings.Replace(raw, sampleKey(3), sampleKey(6), 1)))
+			nodes, err := m.ImportConfig("", []byte(strings.Replace(raw, sampleKey(3), sampleKey(6), 1)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,7 +181,7 @@ func TestFirstEndpointOnly(t *testing.T) {
 	spy := &endpointSpy{}
 	m, store := newTestVPN(t, spy)
 	raw := strings.Replace(strings.Replace(sampleConf, "Jc = 4", "", 1), "203.0.113.20", "exit.test", 1)
-	nodes, err := m.ImportConfig([]byte(raw))
+	nodes, err := m.ImportConfig("", []byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,5 +230,59 @@ func TestFirstEndpointOnly(t *testing.T) {
 	}
 	if _, err := a.prepareExits(t.Context(), d, id); err != core.PairReason("candidate_unavailable") {
 		t.Fatal("unexpected module support", err)
+	}
+}
+
+func TestNodeNameImportHTTP(t *testing.T) {
+	m, store := newTestVPN(t, &fakeEngine{})
+	if err := store.Update(func(d *config.Document) error { return d.SetPassword("synthetic-local-test") }); err != nil {
+		t.Fatal(err)
+	}
+	s, err := api.New(&Adapter{vpn: m, applier: &uciApplier{journal: newApplyJournal(t.TempDir() + "/pending")}}, store, api.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var auth struct{ Token string }
+	call := func(method, path string, body any, code int, out any) {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, "http://localhost/api/v1/"+path, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		if auth.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+auth.Token)
+		}
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != code {
+			t.Fatalf("%s %s: got %d want %d", method, path, rec.Code, code)
+		}
+		if out != nil && json.Unmarshal(rec.Body.Bytes(), out) != nil {
+			t.Fatal("invalid reply")
+		}
+	}
+	call("POST", "auth/login", map[string]string{"password": "synthetic-local-test"}, 200, &auth)
+	original := "<b>Тест</b>"
+	body := map[string]string{"kind": "awg-config", "content": "# Name = " + original + "\n" + sampleConf}
+	var nodes []core.Node
+	call("POST", "nodes/import", body, 201, &nodes)
+	if len(nodes) != 1 || nodes[0].Name != original {
+		t.Fatal("missing file name")
+	}
+	id := nodes[0].ID
+	path := "nodes/" + id + "/name"
+	edit := map[string]string{"name": "  Выбор  ", "expectedName": original}
+	call("PUT", path, edit, 204, nil)
+	call("PUT", path, edit, 409, nil)
+	body["name"] = "Duplicate"
+	call("POST", "nodes/import", body, 409, nil)
+	body["name"] = "   "
+	call("POST", "nodes/import", body, 201, &nodes)
+	if nodes[0].ID != id || nodes[0].Name != "Выбор" {
+		t.Fatal("reimport overwrote name")
+	}
+	body["content"] = strings.Replace(sampleConf, ":51820", ":51828", 1)
+	call("POST", "nodes/import", body, 201, &nodes)
+	if nodes[0].Name != nodes[0].Endpoint {
+		t.Fatal("no endpoint fallback")
 	}
 }

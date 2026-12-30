@@ -31,6 +31,9 @@ in [`RELEASING.md`](./RELEASING.md). Each release also has written notes in
   **Before going back to an older version, select "Keep one connection"
   on the Nodes screen. Choose which connection to keep, review its rules
   and check that the remaining connection works.**
+- **Name your connections.** Give a new profile a name when importing
+  it or rename it later on the Nodes screen. Renaming a connection
+  keeps the tunnel running.
 - **Devices on the local network, in the API** (`GET /api/v1/devices`, #51) —
   one list from the DHCP leases, the neighbour table, the access points and
   the bridge: for each device its hardware address, the name it gave itself,

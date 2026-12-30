@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -80,7 +81,7 @@ func importOther(t *testing.T, m *vpnManager) string {
 	t.Helper()
 	raw := strings.Replace(sampleConf, ":51820", ":51821", 1)
 	raw = strings.Replace(raw, sampleKey(3), sampleKey(6), 1)
-	nodes, err := m.ImportConfig([]byte(raw))
+	nodes, err := m.ImportConfig("", []byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestLegacyProfileAndConflict(t *testing.T) {
 	if activateSample(t, m) != n.ID {
 		t.Fatal("legacy id replaced")
 	}
-	altered, err := m.ImportConfig([]byte(strings.Replace(sampleConf, "Jc = 4", "Jc = 5", 1)))
+	altered, err := m.ImportConfig("", []byte(strings.Replace(sampleConf, "Jc = 4", "Jc = 5", 1)))
 	if err != nil || altered[0].ID == n.ID || m.Activate(altered[0].ID) == nil || eng.next.starts != 0 {
 		t.Fatal("unsafe peer roaming")
 	}
@@ -302,7 +303,7 @@ func TestReplaceNeverFlushes(t *testing.T) {
 func TestLiveTrafficDuringFailedSwitch(t *testing.T) {
 	raw := awgtest.Profile(t, "S3 = 0\nS4 = 0\nH1=11\nH2=22\nH3=33\nH4=44\n", "h1=11\nh2=22\nh3=33\nh4=44\n")
 	m, store := newTestVPN(t, amneziawg.NewNetstackEngine())
-	nodes, err := m.ImportConfig(raw)
+	nodes, err := m.ImportConfig("", raw)
 	if err != nil || m.Activate(nodes[0].ID) != nil {
 		t.Fatal("first tunnel")
 	}
@@ -338,7 +339,7 @@ func TestLiveTrafficDuringFailedSwitch(t *testing.T) {
 	other := awgtest.Profile(t, "RandomTrailers=on\n", "random_trailers=true\n")
 	before, tail, _ := strings.Cut(string(other), "Endpoint=")
 	_, after, _ := strings.Cut(tail, "\n")
-	bad, err := m.ImportConfig([]byte(before + "Endpoint=" + sink.LocalAddr().String() + "\n" + after))
+	bad, err := m.ImportConfig("", []byte(before+"Endpoint="+sink.LocalAddr().String()+"\n"+after))
 	if err != nil {
 		t.Fatal("import failed")
 	}
@@ -372,7 +373,7 @@ waiting:
 	if doc.Settings.ActiveNodeID != id || m.up != id || m.activeDialer() != d {
 		t.Fatal("wrong tunnel after failure")
 	}
-	good, err := m.ImportConfig(other)
+	good, err := m.ImportConfig("", other)
 	if err != nil || m.Activate(good[0].ID) != nil {
 		t.Fatal("verified switch failed")
 	}
@@ -387,7 +388,7 @@ func TestClientIdentityBeforeStart(t *testing.T) {
 	first := &switchEngine{name: "awg0", next: &switchEngine{name: "vbawg1"}}
 	m, _ := newTestVPN(t, first)
 	raw := awgtest.Profile(t, "", "")
-	nodes, err := m.ImportConfig(raw)
+	nodes, err := m.ImportConfig("", raw)
 	if err != nil || m.Activate(nodes[0].ID) != nil {
 		t.Fatal("initial profile")
 	}
@@ -400,7 +401,7 @@ func TestClientIdentityBeforeStart(t *testing.T) {
 	head, tail, _ := strings.Cut(other, "Endpoint=")
 	_, after, _ := strings.Cut(tail, "\n")
 	for _, candidate := range []string{other, head + "Endpoint=198.51.100.10:1111\n" + after} {
-		rows, err := m.ImportConfig([]byte(candidate))
+		rows, err := m.ImportConfig("", []byte(candidate))
 		if err != nil || m.Activate(rows[0].ID) == nil || first.next.starts != 0 || !first.up {
 			t.Fatal("shared identity was started")
 		}
@@ -579,5 +580,71 @@ func TestBatchLimitBeforeEngine(t *testing.T) {
 		if err != nil || !strings.Contains(st.LastError, "Jc") || engine.starts != 0 || engine.stops != 0 {
 			t.Fatal("unsafe batch reached engine or lost error")
 		}
+	}
+}
+
+func TestNodeNameOnly(t *testing.T) {
+	for _, dual := range []bool{false, true} {
+		t.Run(map[bool]string{true: "pair", false: "single"}[dual], func(t *testing.T) {
+			eng := &switchEngine{name: "awg0", next: &switchEngine{name: "vbawg1"}}
+			m, s := newTestVPN(t, eng)
+			raw := []byte("# Name = File\n" + sampleConf)
+			nodes, e := m.ImportConfig("Custom", raw)
+			if e != nil || nodes[0].Name != "Custom" {
+				t.Fatal("custom import")
+			}
+			first := nodes[0].ID
+			if _, e = m.ImportConfig("changed", raw); !errors.Is(e, core.ErrNodeNameConflict) {
+				t.Fatal("duplicate accepted")
+			}
+			if got, e := m.ImportConfig("", raw); e != nil || got[0].Name != "Custom" || got[0].ID != first {
+				t.Fatal("lost custom name")
+			}
+			second := importOther(t, m)
+			if e = m.Activate(first); e != nil {
+				t.Fatal(e)
+			}
+			if dual {
+				m.pair = &pairPolicy{applied: true, installed: true}
+				m.pair.exits[0].profile = first
+				m.pair.exits[1].profile = second
+				m.other().up = second
+				m.other().engine = eng.next
+				eng.next.up = true
+				if e = s.Update(func(d *config.Document) error {
+					d.Settings.SecondNodeID = second
+					d.Routes = []core.RouteRule{{ID: "pin", Target: core.TargetTunnel, ExitNodeID: second}}
+					return nil
+				}); e != nil {
+					t.Fatal(e)
+				}
+			}
+			before, e := s.Load()
+			if e != nil {
+				t.Fatal(e)
+			}
+			starts := eng.starts
+			for i, n := range before.Nodes {
+				if e = m.RenameNode(n.ID, n.Name, "Same"); e != nil {
+					t.Fatal(e)
+				}
+				before.Nodes[i].Name = "Same"
+			}
+			if e = m.RenameNode(first, "Custom", "stale"); !errors.Is(e, core.ErrNodeNameConflict) {
+				t.Fatal("stale edit")
+			}
+			after, e := s.Load()
+			if e != nil || !reflect.DeepEqual(before, after) || m.up != first || dual && m.other().up != second || eng.starts != starts || eng.stops != 0 || eng.next.starts != 0 || eng.next.stops != 0 {
+				t.Fatal("rename changed state")
+			}
+			ch := make(chan error, 2)
+			for _, name := range []string{"left", "right"} {
+				go func() { ch <- m.RenameNode(first, "Same", name) }()
+			}
+			a, b := <-ch, <-ch
+			if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), core.ErrNodeNameConflict) {
+				t.Fatal("lost update")
+			}
+		})
 	}
 }

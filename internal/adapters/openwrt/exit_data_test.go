@@ -16,7 +16,7 @@ import (
 
 func TestOldBytes(t *testing.T) {
 	m, s := newTestVPN(t, &fakeEngine{})
-	nodes, err := m.ImportConfig([]byte(sampleConf))
+	nodes, err := m.ImportConfig("", []byte(sampleConf))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestExitPersistenceAndRefusal(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			e := &switchEngine{}
 			m, s := newTestVPN(t, e)
-			nodes, err := m.ImportConfig([]byte(sampleConf))
+			nodes, err := m.ImportConfig("", []byte(sampleConf))
 			if err != nil {
 				t.Fatal(err)
 			}

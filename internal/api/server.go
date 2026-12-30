@@ -219,6 +219,10 @@ func (s *Server) register() {
 		DefaultStatus: http.StatusCreated, Middlewares: authed, Security: authSec,
 	}, s.importNodes)
 	huma.Register(s.api, huma.Operation{
+		OperationID: "renameNode", Method: http.MethodPut, Path: "/nodes/{id}/name",
+		Summary: "Rename a node", Tags: []string{"nodes"}, Middlewares: authed, Security: authSec,
+	}, s.renameNode)
+	huma.Register(s.api, huma.Operation{
 		OperationID: "removeNode", Method: http.MethodDelete, Path: "/nodes/{id}",
 		Summary: "Remove a node", Tags: []string{"nodes"},
 		DefaultStatus: http.StatusNoContent, Middlewares: authed, Security: authSec,
@@ -529,6 +533,23 @@ func (s *Server) deactivateNode(_ context.Context, in *NodeIDInput) (*struct{}, 
 	return nil, nil
 }
 
+func (s *Server) renameNode(_ context.Context, in *RenameNodeInput) (*struct{}, error) {
+	name, err := core.CleanDeviceName(in.Body.Name)
+	if err != nil || name == "" {
+		return nil, huma.Error400BadRequest("invalid node name")
+	}
+	switch err = s.adapter.VPN().RenameNode(in.ID, in.Body.ExpectedName, name); err {
+	case nil:
+		return nil, nil
+	case core.ErrNodeNotFound:
+		return nil, huma.Error404NotFound("profile not found")
+	case core.ErrNodeNameConflict:
+		return nil, huma.Error409Conflict("profile name changed")
+	default:
+		return nil, huma.Error500InternalServerError("cannot save profile")
+	}
+}
+
 func (s *Server) importNodes(ctx context.Context, in *ImportInput) (*ImportOutput, error) {
 	var (
 		nodes []core.Node
@@ -536,7 +557,14 @@ func (s *Server) importNodes(ctx context.Context, in *ImportInput) (*ImportOutpu
 	)
 	switch in.Body.Kind {
 	case "awg-config":
-		nodes, err = s.adapter.VPN().ImportConfig([]byte(in.Body.Content))
+		name, e := core.CleanDeviceName(in.Body.Name)
+		if e != nil {
+			return nil, huma.Error400BadRequest("invalid node name")
+		}
+		nodes, err = s.adapter.VPN().ImportConfig(name, []byte(in.Body.Content))
+		if errors.Is(err, core.ErrNodeNameConflict) {
+			return nil, huma.Error409Conflict("rename existing profile")
+		}
 	case "subscription":
 		nodes, err = s.adapter.VPN().ImportSubscription(in.Body.URL)
 	default:

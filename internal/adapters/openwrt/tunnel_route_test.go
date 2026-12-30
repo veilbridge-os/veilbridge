@@ -359,7 +359,7 @@ func (r *fakeRouter) Down() error { r.downs++; return nil }
 
 func activateSample(t *testing.T, m *vpnManager) string {
 	t.Helper()
-	nodes, err := m.ImportConfig([]byte(sampleConf))
+	nodes, err := m.ImportConfig("", []byte(sampleConf))
 	if err != nil {
 		t.Fatal(err)
 	}

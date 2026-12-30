@@ -55,6 +55,20 @@ function warning(name: string) {
 const confirming = ref(false)
 const importOpen = ref(false)
 const confText = ref('')
+const editing = ref<NodeWithStatus['node']>()
+const title = ref('')
+const issue = ref('')
+const cleanTitle = computed(() => title.value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, ''))
+const tooLong = computed(() => Array.from(cleanTitle.value).length > 64)
+const duplicate = computed(() =>
+  nodes.value.some(({ node }) => node.id !== editing.value?.id && node.name === cleanTitle.value),
+)
+function openEditor(node?: NodeWithStatus['node']) {
+  editing.value = node
+  title.value = node?.name ?? ''
+  issue.value = ''
+  importOpen.value = true
+}
 
 /** An ended session is explained on the login screen, not over it. */
 function complain(e: unknown, what = '') {
@@ -153,17 +167,22 @@ async function refresh() {
 }
 
 async function doImport() {
-  if (!confText.value.trim() || busy.value) return
+  const node = editing.value
+  if ((!node && !confText.value.trim()) || busy.value || issue.value || tooLong.value) return
   session.message = ''
   busy.value = 'import'
   try {
-    await api.importConfig(confText.value)
-    notice.value = t('nodes.imported')
+    if (node) await api.renameNode(node.id, node.name, title.value)
+    else await api.importConfig(confText.value, title.value || undefined)
+    notice.value = node ? '' : t('nodes.imported')
     importOpen.value = false
     confText.value = ''
     await refresh()
   } catch (e) {
-    complain(e, `${t('nodes.importFailed')}: `)
+    if (e instanceof ApiError && (e.status === 409 || (node && e.status === 404))) {
+      issue.value = e.status === 404 ? 'deleted' : node ? 'nameConflict' : 'exists'
+      await refresh()
+    } else complain(e, node ? '' : `${t('nodes.importFailed')}: `)
   } finally {
     busy.value = ''
   }
@@ -272,7 +291,7 @@ onUnmounted(() => {
 <template>
   <h1>{{ t('nav.nodes') }}</h1>
   <div class="actions">
-    <el-button type="primary" :disabled="locked || loading" @click="importOpen = true">{{ t('nodes.importConfig') }}</el-button>
+    <el-button type="primary" :disabled="locked || loading" @click="openEditor()">{{ t('nodes.importConfig') }}</el-button>
     <el-button @click="refresh" :disabled="!!busy || !!session.pending" :loading="loading">{{ t('nodes.refresh') }}</el-button>
   </div>
   <p v-if="notice" role="status">{{ notice }}</p>
@@ -295,6 +314,7 @@ onUnmounted(() => {
         <VbIcon name="node" />
         <div><strong>{{ row.node.name }}</strong><small>{{ t(index ? 'pair.second' : 'pair.primary') }}</small></div>
         <el-tag :type="label(row)==='nodes.working'?'success':label(row)==='pair.silent'?'danger':'info'">{{ state(row) }}</el-tag>
+        <button class="vb-textact rename" :disabled="locked" @click="openEditor(row.node)">{{ t('dev.rename') }}</button>
       </header>
       <div v-if="label(row)==='pair.silent'" class="failure">{{ t('pair.isolated') }}</div>
       <div v-if="session.routes(row.node.id,index).length">
@@ -325,10 +345,12 @@ onUnmounted(() => {
     </article>
   </section>
   <div v-if="dual" class="actions"><el-button :disabled="locked" @click="$router.push('/routes?leave=1')">{{ t('pair.leave') }}</el-button></div>
-  <article v-if="saved.length" class="saved">
+  <section v-if="saved.length" class="cards">
+  <article class="saved">
     <strong>{{ t('pair.saved') }}</strong>
     <section v-for="row in saved" :key="row.node.id">
       <header><VbIcon name="node" /><b>{{ row.node.name }}</b><el-tag type="info">{{ session.pending === row.node.id ? t('nodes.checking') : state(row) }}</el-tag></header>
+      <button class="vb-textact rename" :disabled="locked" @click="openEditor(row.node)">{{ t('dev.rename') }}</button>
       <small v-if="pins(row.node.id).length">{{ t('pair.closed') }} {{ [...new Set(pins(row.node.id).map(r=>r.value))].join(', ') }} <router-link class="vb-textact" to="/routes">{{ t('pair.rules') }}</router-link></small>
       <div v-for="item in row.node.warnings" :key="item">{{ warning(item) }}</div>
       <p v-if="row.status?.lastError" class="failure">{{ row.status.lastError === 'server not responding' ? t('pair.silent') : reason(row.status.lastError) }}</p>
@@ -338,6 +360,7 @@ onUnmounted(() => {
       </div>
     </section>
   </article>
+  </section>
   <div v-if="nodes.length" class="actions">
     <el-button @click="$router.push('/routes')">{{ t('pair.rules') }}</el-button>
   </div>
@@ -362,16 +385,26 @@ onUnmounted(() => {
     <router-link class="vb-textact" to="/routes">{{ t('pair.rules') }}</router-link>
   </el-dialog>
 
-  <el-dialog v-model="importOpen" @closed="confText = ''" :title="t('nodes.importTitle')" width="min(560px, calc(100vw - 24px))">
+  <el-dialog v-model="importOpen" @closed="confText = ''" :title="t(editing ? 'nodes.rename' : 'nodes.importTitle')" width="min(480px, calc(100vw - 28px))">
+    <label>{{ t(editing ? 'rt.name' : 'nodes.optional') }}
+      <el-input v-model="title" @input="issue = editing ? issue : ''" :placeholder="t('nodes.example')" />
+    </label>
+    <p v-if="issue" role="alert" class="failure">{{ t(`nodes.${issue}`) }}</p>
+    <p v-else-if="tooLong" role="alert" class="failure">{{ t('nodes.limit') }}</p>
+    <p v-else-if="duplicate" role="status" style="color:var(--el-color-warning)">{{ t('nodes.duplicate') }}</p>
+    <label v-if="!editing">{{ t('nodes.file') }}
     <el-input
       v-model="confText"
       type="textarea"
       :rows="14"
       placeholder="[Interface]&#10;PrivateKey = …&#10;…&#10;[Peer]&#10;…"
     />
+    </label>
     <template #footer>
+      <div class="actions" style="margin:0; justify-content:flex-end">
       <el-button @click="importOpen = false">{{ t('nodes.cancel') }}</el-button>
-      <el-button type="primary" :loading="!!busy" @click="doImport">{{ t('nodes.import') }}</el-button>
+      <el-button type="primary" :loading="!!busy" :disabled="!!issue || tooLong || (!!editing && !cleanTitle)" @click="doImport">{{ t(editing ? 'dev.save' : 'nodes.import') }}</el-button>
+      </div>
     </template>
   </el-dialog>
 </template>
@@ -405,6 +438,9 @@ article .actions { margin:12px 0 0 }
 .options .el-button,.actions .el-button { margin:0; white-space:normal; height:auto; min-height:40px }
 .options .el-button { line-height:1.45; overflow-wrap:anywhere }
 .failure { margin:0; color:var(--el-color-danger) }
+.rename {grid-column:1/-1; width:144px; height:44px; margin:0 0 0 26px; padding:0; text-decoration:none}
+header > :first-child {align-self:start; margin-top:4px}
+label {display:block; margin-top:12px}
 .cards article {container-type:inline-size}
 @container (width < 420px){
   .cards header { grid-template-columns:auto minmax(0,1fr);row-gap:6px }

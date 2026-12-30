@@ -28,16 +28,19 @@ var ErrNoLAN = errors.New("veilbridge: this device has no local network")
 // ErrNodeNotFound means the requested profile is no longer stored.
 var ErrNodeNotFound = errors.New("profile not found")
 
+var ErrNodeNameConflict = errors.New("profile already exists or name changed")
+
 // VPNManager owns VPN nodes and the active tunnel. The adapter implements it on
 // top of a tunnel engine — kernel-TUN by default, userspace netstack on devices
 // without kmod-tun. See DESIGN §4.
 type VPNManager interface {
 	// ImportConfig parses a raw AmneziaWG .conf into one or more nodes.
-	ImportConfig(raw []byte) ([]Node, error)
+	ImportConfig(name string, raw []byte) ([]Node, error)
 	// ImportSubscription fetches and parses a subscription URL into nodes.
 	ImportSubscription(url string) ([]Node, error)
 	ListNodes() ([]Node, error)
 	NodesWithStatus() ([]NodeWithStatus, error)
+	RenameNode(id, expected, name string) error
 	RemoveNode(id string) error
 	// Activate brings up this node's tunnel and makes it the current egress.
 	Activate(id string) error

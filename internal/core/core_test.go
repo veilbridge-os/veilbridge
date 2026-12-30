@@ -46,7 +46,7 @@ func TestMockVPNLifecycle(t *testing.T) {
 	a := mock.NewAdapter()
 	vpn := a.VPN()
 
-	nodes, err := vpn.ImportConfig([]byte("dummy"))
+	nodes, err := vpn.ImportConfig("", []byte("dummy"))
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("import: nodes=%d err=%v", len(nodes), err)
 	}

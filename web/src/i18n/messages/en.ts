@@ -395,6 +395,16 @@ const en = {
     switching: 'Switching connections…',
   },
   nodes: {
+    rename: 'Rename node',
+    optional: 'Name (optional)',
+    example: 'For example, Brussels',
+    file: 'File contents',
+    duplicate: 'Another node already has this name',
+    limit: 'The name can contain up to 64 characters.',
+    deleted: 'This node has already been deleted',
+    nameConflict:
+      'The name changed in another window. Your edit was not saved. Reopen Rename node.',
+    exists: 'This node already exists. Choose Rename to change its name.',
     importConfig: 'Import config',
     refresh: 'Refresh',
     empty: 'No nodes — import a .conf to start',

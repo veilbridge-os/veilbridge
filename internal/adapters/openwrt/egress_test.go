@@ -30,7 +30,7 @@ func answer(body string) *http.Response {
 func metered(t *testing.T, direct, through func() string) (*systemManager, *vpnManager) {
 	t.Helper()
 	v, _ := newTestVPN(t, &fakeEngine{})
-	nodes, err := v.ImportConfig([]byte(sampleConf))
+	nodes, err := v.ImportConfig("", []byte(sampleConf))
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -422,7 +422,7 @@ func (d *countingDialer) DialContext(context.Context, string, string) (net.Conn,
 func TestTheExitIsAskedThroughTheTunnel(t *testing.T) {
 	d := &countingDialer{}
 	v, _ := newTestVPN(t, &fakeEngine{dialer: d})
-	nodes, _ := v.ImportConfig([]byte(sampleConf))
+	nodes, _ := v.ImportConfig("", []byte(sampleConf))
 	if err := v.Activate(nodes[0].ID); err != nil {
 		t.Fatalf("activate: %v", err)
 	}
@@ -499,7 +499,7 @@ func TestAServerIsNotBlamedForTheInternet(t *testing.T) {
 func TestNoTunnelAfterItIsRemovedOrFailsToComeUp(t *testing.T) {
 	eng := &fakeEngine{}
 	v, _ := newTestVPN(t, eng)
-	nodes, _ := v.ImportConfig([]byte(sampleConf))
+	nodes, _ := v.ImportConfig("", []byte(sampleConf))
 	id := nodes[0].ID
 	if err := v.Activate(id); err != nil || v.upKey() == "" {
 		t.Fatalf("activate: %v, key %q", err, v.upKey())

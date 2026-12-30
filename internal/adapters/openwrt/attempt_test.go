@@ -195,7 +195,7 @@ func TestImmediateProfileError(t *testing.T) {
 	m, _ := newTestVPN(t, amneziawg.NewNetstackEngine())
 	raw := strings.Replace(sampleConf, "Jc = 4", "S3 = invalid", 1)
 	start := time.Now()
-	if _, err := m.ImportConfig([]byte(raw)); err == nil || time.Since(start) > time.Second {
+	if _, err := m.ImportConfig("", []byte(raw)); err == nil || time.Since(start) > time.Second {
 		t.Fatal("invalid option")
 	}
 }

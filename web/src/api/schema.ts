@@ -660,6 +660,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{id}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Rename a node */
+        put: operations["renameNode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{id}/status": {
         parameters: {
             query?: never;
@@ -1391,6 +1408,7 @@ export interface components {
              * @enum {string}
              */
             kind: "awg-config" | "subscription";
+            name?: string;
             /** @description Subscription URL (kind=subscription) */
             url?: string;
         };
@@ -1655,6 +1673,16 @@ export interface components {
              * @description Channel width in MHz, one of the radio's widths
              */
             width: number;
+        };
+        RenameNodeInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/schemas/RenameNodeInputBody.json
+             */
+            readonly $schema?: string;
+            expectedName: string;
+            name: string;
         };
         ReservationConfig: {
             /**
@@ -3863,6 +3891,40 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    renameNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameNodeInputBody"];
+            };
+        };
         responses: {
             /** @description No Content */
             204: {

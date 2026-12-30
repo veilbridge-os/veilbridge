@@ -176,8 +176,10 @@ export const api = {
   },
 
   listNodes: () => request<NodeWithStatus[]>('GET', '/nodes'),
-  importConfig: (content: string) =>
-    request<Node[]>('POST', '/nodes/import', { kind: 'awg-config', content }),
+  importConfig: (content: string, name?: string) =>
+    request<Node[]>('POST', '/nodes/import', { kind: 'awg-config', content, name }),
+  renameNode: (id: string, expectedName: string, name: string) =>
+    request<void>('PUT', `/nodes/${encodeURIComponent(id)}/name`, { name, expectedName }),
   removeNode: (id: string) => request<void>('DELETE', `/nodes/${id}`),
   cancelActivation: (id: string, attempt: string) =>
     request<void>('POST', `/nodes/${id}/attempts/${attempt}/cancel`),

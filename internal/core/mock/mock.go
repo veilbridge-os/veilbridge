@@ -22,7 +22,7 @@ type VPN struct {
 	active string // ID of the active node
 }
 
-func (m *VPN) ImportConfig(raw []byte) ([]core.Node, error) {
+func (m *VPN) ImportConfig(name string, raw []byte) ([]core.Node, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n := core.Node{
@@ -31,12 +31,15 @@ func (m *VPN) ImportConfig(raw []byte) ([]core.Node, error) {
 		Engine:   core.EngineAmneziaWG,
 		Endpoint: "203.0.113.1:443",
 	}
+	if name != "" {
+		n.Name = name
+	}
 	m.nodes = append(m.nodes, n)
 	return []core.Node{n}, nil
 }
 
 func (m *VPN) ImportSubscription(url string) ([]core.Node, error) {
-	return m.ImportConfig(nil)
+	return m.ImportConfig("", nil)
 }
 
 func (m *VPN) ListNodes() ([]core.Node, error) {
@@ -45,6 +48,21 @@ func (m *VPN) ListNodes() ([]core.Node, error) {
 	out := make([]core.Node, len(m.nodes))
 	copy(out, m.nodes)
 	return out, nil
+}
+
+func (m *VPN) RenameNode(id, expected, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, n := range m.nodes {
+		if n.ID == id {
+			if n.Name != expected {
+				return core.ErrNodeNameConflict
+			}
+			m.nodes[i].Name = name
+			return nil
+		}
+	}
+	return core.ErrNodeNotFound
 }
 
 func (m *VPN) RemoveNode(id string) error {

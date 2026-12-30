@@ -32,8 +32,17 @@ type NodeIDInput struct {
 	ID string `path:"id" doc:"Node ID"`
 }
 
+type RenameNodeInput struct {
+	NodeIDInput
+	Body struct {
+		Name         string `json:"name" pattern:"^\\p{Z}*$|^[^\\p{Cc}]*[\\p{L}\\p{N}\\p{P}\\p{S}][^\\p{Cc}]*$"`
+		ExpectedName string `json:"expectedName"`
+	}
+}
+
 type ImportInput struct {
 	Body struct {
+		Name    string `json:"name,omitempty" pattern:"^\\p{Z}*$|^[^\\p{Cc}]*[\\p{L}\\p{N}\\p{P}\\p{S}][^\\p{Cc}]*$"`
 		Kind    string `json:"kind" enum:"awg-config,subscription" doc:"Import source kind"`
 		Content string `json:"content,omitempty" doc:"Raw .conf content (kind=awg-config)"`
 		URL     string `json:"url,omitempty" doc:"Subscription URL (kind=subscription)"`

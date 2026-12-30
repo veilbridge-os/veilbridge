@@ -90,14 +90,14 @@ func newTestVPN(t *testing.T, eng vpn.Engine) (*vpnManager, *config.Store) {
 func TestVPNImportListRemove(t *testing.T) {
 	m, _ := newTestVPN(t, &fakeEngine{})
 
-	nodes, err := m.ImportConfig([]byte(sampleConf))
+	nodes, err := m.ImportConfig("", []byte(sampleConf))
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("import: nodes=%d err=%v", len(nodes), err)
 	}
 	id := nodes[0].ID
 
 	// Re-import of the same conf must NOT duplicate (stable ID from peer key).
-	if _, err := m.ImportConfig([]byte(sampleConf)); err != nil {
+	if _, err := m.ImportConfig("", []byte(sampleConf)); err != nil {
 		t.Fatalf("re-import: %v", err)
 	}
 	all, _ := m.ListNodes()
@@ -117,7 +117,7 @@ func TestVPNImportListRemove(t *testing.T) {
 func TestVPNActivateBookkeeping(t *testing.T) {
 	eng := &fakeEngine{handshake: 3}
 	m, store := newTestVPN(t, eng)
-	nodes, _ := m.ImportConfig([]byte(sampleConf))
+	nodes, _ := m.ImportConfig("", []byte(sampleConf))
 	id := nodes[0].ID
 
 	if err := m.Activate(id); err != nil {
@@ -204,7 +204,7 @@ func TestProbePathReportsTheDirectAddress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, _ := newTestVPN(t, &fakeKernelEngine{})
 			if c.tunnel {
-				nodes, _ := m.ImportConfig([]byte(sampleConf))
+				nodes, _ := m.ImportConfig("", []byte(sampleConf))
 				if err := m.Activate(nodes[0].ID); err != nil {
 					t.Fatalf("activate: %v", err)
 				}
@@ -226,7 +226,7 @@ func TestProbePathReportsTheDirectAddress(t *testing.T) {
 func TestProbePathThroughTunnel(t *testing.T) {
 	eng := &fakeEngine{dialer: stubDialer{}}
 	m, _ := newTestVPN(t, eng)
-	nodes, _ := m.ImportConfig([]byte(sampleConf))
+	nodes, _ := m.ImportConfig("", []byte(sampleConf))
 	if err := m.Activate(nodes[0].ID); err != nil {
 		t.Fatalf("activate: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestProbePathThroughTunnel(t *testing.T) {
 func TestProbePathKernelTunnel(t *testing.T) {
 	eng := &fakeKernelEngine{}
 	m, _ := newTestVPN(t, eng)
-	nodes, _ := m.ImportConfig([]byte(sampleConf))
+	nodes, _ := m.ImportConfig("", []byte(sampleConf))
 	if err := m.Activate(nodes[0].ID); err != nil {
 		t.Fatalf("activate: %v", err)
 	}

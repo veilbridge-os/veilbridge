@@ -145,8 +145,8 @@ func (m *vpnManager) available(d *config.Document, sn config.StoredNode) error {
 	return nil
 }
 
-func (m *vpnManager) ImportConfig(raw []byte) ([]core.Node, error) {
-	node, sec, err := amneziawg.Parse("", raw)
+func (m *vpnManager) ImportConfig(name string, raw []byte) ([]core.Node, error) {
+	node, sec, err := amneziawg.Parse(name, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -158,11 +158,14 @@ func (m *vpnManager) ImportConfig(raw []byte) ([]core.Node, error) {
 		}
 		for idx, n := range doc.Nodes {
 			if amneziawg.ProfileID(n.Endpoint, n.Secret) == node.ID {
+				if name != "" {
+					return core.ErrNodeNameConflict
+				}
 				if m.pair != nil {
 					return core.ErrMultipleExits
 				}
 				node.ID = n.ID
-				if node.Name == node.Endpoint && n.Name != "" {
+				if n.Name != "" {
 					node.Name = n.Name
 				}
 				doc.Nodes[idx].Node = node
@@ -175,6 +178,9 @@ func (m *vpnManager) ImportConfig(raw []byte) ([]core.Node, error) {
 		doc.Nodes = append(doc.Nodes, config.StoredNode{Node: node, Secret: sec})
 		return nil
 	})
+	if errors.Is(err, core.ErrNodeNameConflict) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, errors.New("cannot save profile")
 	}
@@ -193,6 +199,20 @@ func (m *vpnManager) ListNodes() ([]core.Node, error) {
 		return nil, err
 	}
 	return doc.PublicNodes(), nil
+}
+
+func (m *vpnManager) RenameNode(id, expected, name string) error {
+	return m.store.Update(func(d *config.Document) error {
+		i := findNode(d, id)
+		if i < 0 {
+			return core.ErrNodeNotFound
+		}
+		if d.Nodes[i].Name != expected {
+			return core.ErrNodeNameConflict
+		}
+		d.Nodes[i].Name = name
+		return nil
+	})
 }
 
 func (m *vpnManager) RemoveNode(id string) error { return m.stop(id, true) }

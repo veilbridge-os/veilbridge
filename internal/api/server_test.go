@@ -749,3 +749,87 @@ func TestWholeWriteFailureAndDisconnect(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeNameHTTP(t *testing.T) {
+	_, base := setup(t)
+	tok := login(t, base)
+	long := strings.Repeat("😀", 64)
+	create := func(name string, want int) string {
+		t.Helper()
+		res := do(t, "POST", base+"/nodes/import", tok, map[string]string{"kind": "awg-config", "content": "dummy", "name": name})
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("import got %d want %d", res.StatusCode, want)
+		}
+		if want != 201 {
+			return ""
+		}
+		var nodes []core.Node
+		if json.NewDecoder(res.Body).Decode(&nodes) != nil || len(nodes) != 1 || nodes[0].Name != strings.TrimSpace(name) {
+			t.Fatal("wrong name")
+		}
+		return nodes[0].ID
+	}
+	id := create("  "+long+"  ", 201)
+	put := func(token, id string, body map[string]string, want int) {
+		t.Helper()
+		r := do(t, "PUT", base+"/nodes/"+id+"/name", token, body)
+		defer r.Body.Close()
+		if r.StatusCode != want {
+			t.Fatalf("rename got %d want %d", r.StatusCode, want)
+		}
+	}
+	edit := map[string]string{"expectedName": long, "name": "  <img src=x onerror=alert(1)>  "}
+	put("", id, edit, 401)
+	put(tok, "missing", edit, 404)
+	put(tok, id, map[string]string{"name": "new"}, 422)
+	put(tok, id, map[string]string{"name": "   ", "expectedName": long}, 400)
+	for name, code := range map[string]int{long + "a": 400, "a\nb": 422, "a\x7f": 422, "\tbad": 422, "a\u0085": 422} {
+		create(name, code)
+		put(tok, id, map[string]string{"name": name, "expectedName": long}, code)
+	}
+	create(edit["name"], 201)
+	put(tok, id, edit, 204)
+	put(tok, id, map[string]string{"name": "other", "expectedName": long}, 409)
+	res := do(t, "GET", base+"/nodes", tok, nil)
+	defer res.Body.Close()
+	var rows []core.NodeWithStatus
+	if json.NewDecoder(res.Body).Decode(&rows) != nil || len(rows) != 2 || rows[0].Node.ID != id || rows[0].Node.Name != strings.TrimSpace(edit["name"]) || rows[0].Node.Name != rows[1].Node.Name {
+		t.Fatal("duplicate or conflict changed name")
+	}
+}
+
+func TestNodeNameVisibility(t *testing.T) {
+	_, base := setup(t)
+	tok := login(t, base)
+	create := func(name string, want int) core.Node {
+		t.Helper()
+		res := do(t, "POST", base+"/nodes/import", tok, map[string]string{"kind": "awg-config", "name": name, "content": "dummy"})
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("import %q got %d want %d", name, res.StatusCode, want)
+		}
+		if want != 201 {
+			return core.Node{}
+		}
+		var nodes []core.Node
+		if json.NewDecoder(res.Body).Decode(&nodes) != nil || len(nodes) != 1 {
+			t.Fatal("missing node")
+		}
+		return nodes[0]
+	}
+	n := create("", 201)
+	for _, v := range []string{"\u200b", "\u200c\u200d", "\ufeff", "\u2060 \u2061", "\u0301\ufe0f"} {
+		create(v, 422)
+		r := do(t, "PUT", base+"/nodes/"+n.ID+"/name", tok, map[string]string{"expectedName": n.Name, "name": v})
+		r.Body.Close()
+		if r.StatusCode != 422 {
+			t.Errorf("accepted invisible name %q: %d", v, r.StatusCode)
+		}
+	}
+	for _, v := range []string{"👩🏽‍💻", "ಕನ್ನಡ", "عَرَبِيّ", "कि", "森", "е\u0301", "👨‍👩‍👧‍👦"} {
+		if create(v, 201).Name != v {
+			t.Errorf("changed %q", v)
+		}
+	}
+}
