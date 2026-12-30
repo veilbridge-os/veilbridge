@@ -20,8 +20,20 @@ func (g Generator) Apply(ctx context.Context, rules []core.RouteRule) error {
 		return err
 	}
 	// Read back this generation, not just a chain left by a previous load.
-	tag := generation(script)
+	tag, live, err := Policy(ctx, TableName, script)
+	if err != nil {
+		return err
+	}
+	if g.Emergency && live != "" {
+		return verify(script, []byte(live))
+	}
+	if g.Background && live != "" && verify(script, []byte(live)) == nil {
+		return nil
+	}
 	tagged := strings.ReplaceAll(script, "    ct direction reply return\n", "    ct direction reply return comment \""+tag+"\"\n")
+	if live == "" {
+		tagged = strings.Replace(tagged, "add table inet "+TableName, "create table inet "+TableName, 1)
+	}
 	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
 	cmd.Stdin = bytes.NewBufferString(tagged)
 	var stderr bytes.Buffer
@@ -34,6 +46,23 @@ func (g Generator) Apply(ctx context.Context, rules []core.RouteRule) error {
 		return fmt.Errorf("routing: read policy: %w", err)
 	}
 	return verify(script, out)
+}
+
+// Policy checks generation, not individual rules. Only inet veilbridge is ours.
+func Policy(ctx context.Context, name, script string) (string, string, error) {
+	if name != TableName {
+		return "", "", fmt.Errorf("unknown policy table %s", name)
+	}
+	tag := generation(script)
+	out, err := exec.CommandContext(ctx, "nft", "-t", "list", "table", "inet", name).Output()
+	if err != nil {
+		tables, e := exec.CommandContext(ctx, "nft", "list", "tables").Output()
+		if e != nil || strings.Contains("\n"+string(tables), "\ntable inet "+name+"\n") {
+			return "", "", fmt.Errorf("read policy: %w", err)
+		}
+		return tag, "", nil
+	}
+	return tag, string(out), nil
 }
 
 func generation(script string) string {

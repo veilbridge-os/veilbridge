@@ -173,3 +173,147 @@ func TestGuardExceptionRejectedBeforePublication(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the real read, render and write paths without requiring a network namespace.
+func testGeneration(t *testing.T, name string, publish func() error) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("LAB", dir)
+	t.Setenv("TABLE", name)
+	script := `#!/bin/sh
+cd "$LAB"
+case "$1" in
+ -t) test ! -f unreadable && cat live ;;
+ list) if test -f live; then echo "table inet $TABLE"; fi ;;
+ -f) echo x >>writes; cat >live; if test -f lose; then mv live lost; mv lose used; fi ;;
+ *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(dir+"/nft", []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	put := func(path, stringData string) {
+		t.Helper()
+		if err := os.WriteFile(dir+"/"+path, []byte(stringData), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(dir+"/"+from, dir+"/"+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(fail bool, writes int) {
+		t.Helper()
+		err := publish()
+		b, _ := os.ReadFile(dir + "/writes")
+		if (err != nil) != fail || bytes.Count(b, []byte("x")) != writes {
+			t.Fatalf("err=%v writes=%q", err, b)
+		}
+	}
+	check(false, 1)
+	check(false, 1)
+	put("unreadable", "")
+	check(true, 1)
+	move("unreadable", "ok")
+	put("live", "table inet "+name+" { }")
+	check(false, 2)
+	check(false, 2)
+	put("live", `ct direction reply return comment "vb-000000000000000000000000"`)
+	check(false, 3)
+	check(false, 3)
+	move("live", "previous")
+	put("lose", "")
+	check(name == "veilbridge", 4)
+	check(false, 5)
+	check(false, 5)
+}
+
+func TestSingleGeneration(t *testing.T) {
+	r := policyFixture(t)
+	r.load = nil
+	r.verify = func() error { t.Fatal("checked routes before protection"); return nil }
+	if err := r.SetRules(probeRules); err != nil {
+		t.Fatal(err)
+	}
+	testGeneration(t, "veilbridge", r.repairTable)
+}
+
+func TestRepairClearsOnlyFailedReload(t *testing.T) {
+	for _, different := range []bool{false, true} {
+		r := policyFixture(t)
+		if different {
+			if err := r.SetRules(probeRules); err != nil {
+				t.Fatal(err)
+			}
+		}
+		missing := errors.New("table lost")
+		r.marking = func(appliedState, bool) error { return missing }
+		busy := errors.New("busy")
+		r.load = func(context.Context, routing.Generator, []core.RouteRule) error { return busy }
+		if err := r.Apply(); !errors.Is(err, busy) {
+			t.Fatalf("apply: %v", err)
+		}
+		if st, err := r.Status(); err != nil || st.ApplyError == "" {
+			t.Fatal("hid real failure")
+		}
+		r.load = func(context.Context, routing.Generator, []core.RouteRule) error { missing = nil; return nil }
+		if err := r.repairTable(); err != nil {
+			t.Fatal(err)
+		}
+		st, err := r.Status()
+		if err != nil || st.Unapplied != different || (st.ApplyError != "") != different {
+			t.Fatalf("different=%v: %+v", different, st)
+		}
+	}
+}
+
+func TestExplicitInstallAndMissingSnapshot(t *testing.T) {
+	r := policyFixture(t)
+	r.load = nil
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("LAB", dir)
+	script := `#!/bin/sh
+cd "$LAB"
+case "$1" in
+ -t) cat live ;;
+ list) if test -f live; then echo "table inet veilbridge"; fi ;;
+ -f) echo x >>writes; cat >live; if test -f lose; then mv live lost; fi ;;
+esac
+`
+	if err := os.WriteFile(dir+"/nft", []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	check := func(f func() error, fail bool, n int) {
+		t.Helper()
+		err := f()
+		b, _ := os.ReadFile(dir + "/writes")
+		if (err != nil) != fail || bytes.Count(b, []byte("x")) != n {
+			t.Fatalf("err=%v writes=%q", err, b)
+		}
+	}
+	check(r.Apply, false, 1)
+	check(r.repairTable, false, 1)
+	check(r.Apply, false, 2)
+	check(r.restore, false, 3)
+	if err := os.Rename(r.path(), r.path()+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	check(r.repairTable, true, 3)
+	if err := os.Rename(dir+"/live", dir+"/old"); err != nil {
+		t.Fatal(err)
+	}
+	check(r.repairTable, true, 4)
+	check(r.repairTable, true, 4)
+	if err := os.Rename(r.path()+".bak", r.path()); err != nil {
+		t.Fatal(err)
+	}
+	check(r.repairTable, false, 5)
+	if err := os.WriteFile(dir+"/lose", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(r.Apply, true, 6)
+}

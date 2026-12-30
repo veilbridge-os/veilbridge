@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -245,6 +246,9 @@ func (m *routingManager) inPlace() (core.RoutingState, []string, bool) {
 	m.mu.Lock()
 	st, emergency, check := m.current()
 	lastErr := m.lastErr
+	if failed, ok := lastErr.(reloadFailure); ok && check == nil && !emergency && failed.snapshot == sha256.Sum256(encodeState(st)) {
+		m.lastErr, lastErr = nil, nil
+	}
 	if !emergency && errors.Is(lastErr, errGuardActive) {
 		lastErr = nil
 	}
@@ -366,4 +370,38 @@ func (m *routingManager) Probe(target string, port int) (core.RouteProbe, error)
 	saved, _ := m.ListRules()
 	out.Rule.ID = core.SavedID(*out.Rule, saved)
 	return out, nil
+}
+
+// Repair only the live guard, even when policy routing is unavailable.
+func (m *routingManager) repairTable() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	unlock, err := m.writer()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := m.readSnapshot()
+	if err != nil {
+		return m.recoverGuard(err)
+	}
+	if st.Rules == nil {
+		return nil
+	}
+	return m.loadPolicy(st, routing.Generator{Background: true})
+}
+
+func (a *Adapter) WatchRouting(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if a.routing.repairTable() != nil {
+				log.Print("routing: protection unavailable, retrying")
+			}
+		}
+	}
 }

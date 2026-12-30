@@ -219,6 +219,9 @@ func main() {
 	// was killed on every restart (D-107).
 	baseCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
+	if a, ok := adapter.(*openwrt.Adapter); ok {
+		go a.WatchRouting(baseCtx)
+	}
 	domain := openwrt.LocalDomain
 	if *demo {
 		domain = nil

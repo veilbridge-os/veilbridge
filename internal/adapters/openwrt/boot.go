@@ -133,14 +133,25 @@ func (m *routingManager) putClients(names []string) error {
 }
 
 func (m *routingManager) loadState(st appliedState, emergency bool) error {
+	return m.loadPolicy(st, routing.Generator{Emergency: emergency})
+}
+
+func (m *routingManager) loadPolicy(st appliedState, g routing.Generator) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	g := routing.Generator{Ingress: st.Ingress, Emergency: emergency}
+	g.Ingress = st.Ingress
 	if m.load != nil {
 		return m.load(ctx, g, st.Rules)
 	}
 	return g.Apply(ctx, st.Rules)
 }
+
+type reloadFailure struct {
+	error
+	snapshot [32]byte
+}
+
+func (e reloadFailure) Unwrap() error { return e.error }
 
 // Publish the snapshot before replacing the live table. A power cut sees
 // either complete generation. The marker covers both until the switch.
@@ -185,7 +196,10 @@ func (m *routingManager) publish(st appliedState) error {
 		}
 	}
 	if e = m.loadState(st, false); e != nil {
-		if len(old) > 0 && !bytes.Equal(old, data) {
+		if bytes.Equal(old, data) {
+			return reloadFailure{e, sha256.Sum256(data)}
+		}
+		if len(old) > 0 {
 			if err := m.disk.replace(m.path(), old, 0600); err != nil {
 				return errors.Join(e, err)
 			}

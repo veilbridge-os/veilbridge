@@ -36,7 +36,8 @@ const TunnelMark = "0x40000000"
 // rule set is passed in so callers (adapters) own persistence. Where marked
 // traffic goes is the OS adapter's business (its own routing table, #47).
 type Generator struct {
-	Emergency bool
+	Background bool
+	Emergency  bool
 	// Ingress names the interfaces of the local network. Only traffic that
 	// enters through one of them is marked: a reply coming back out of the
 	// tunnel, a port forwarded from the uplink or a guest's traffic would

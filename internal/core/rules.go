@@ -191,6 +191,8 @@ func EvaluateRules(rules []RouteRule, conn RulesConnection, rs RoutingState, loo
 		switch {
 		case r.Kind == RuleDomain:
 			st.State = RulePending
+		case rs.Applied == nil && rs.Err != "":
+			st.State, st.Reason = RuleRefused, rs.Err
 		case !inPlace[keyOf(r)]:
 			st.State, st.Reason = RuleApplying, rs.ApplyErr
 		default:
