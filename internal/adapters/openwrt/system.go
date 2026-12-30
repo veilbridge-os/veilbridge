@@ -434,3 +434,15 @@ func validHost(s string) bool {
 	}
 	return true
 }
+
+// LocalDomain returns the router's configured local zone, if known.
+func LocalDomain() (zone string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	m := newNetworkManager(nil)
+	_ = m.withCommitted("dhcp", func(dir, alias string) error {
+		zone, _ = m.getOne(ctx, "-q", "-c", dir, "get", alias+".@dnsmasq[0].domain")
+		return nil
+	})
+	return zone
+}

@@ -344,6 +344,8 @@ is from the documentation ranges reserved by RFC 5737.
 
 > **Security note:** the panel speaks plain HTTP today — run it on a trusted LAN
 > or behind a TLS-terminating reverse proxy. Built-in TLS is on the roadmap.
+> Configure the proxy to accept only its own hostname and forward the router's IP address as the Host header.
+> If the proxy preserves the external Host header, start veilbridged with `-panel-host panel.example` using the exact hostname without a port.
 
 ## Contributing
 

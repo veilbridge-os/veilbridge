@@ -12,8 +12,13 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -30,6 +35,7 @@ func main() {
 	var (
 		configPath  = flag.String("config", config.DefaultPath, "path to the config file")
 		listen      = flag.String("listen", "", "HTTP listen address (overrides config; default :8080)")
+		panelHost   = flag.String("panel-host", "", "one additional DNS name for the panel behind a reverse proxy")
 		dev         = flag.Bool("dev", false, "enable the OpenAPI spec + Swagger UI endpoints (dev only)")
 		setPass     = flag.String("set-password", "", "set the admin password and exit")
 		dumpOpenAPI = flag.Bool("dump-openapi", false, "print the generated OpenAPI YAML and exit (CI snapshot)")
@@ -213,9 +219,13 @@ func main() {
 	// was killed on every restart (D-107).
 	baseCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
+	domain := openwrt.LocalDomain
+	if *demo {
+		domain = nil
+	}
 	httpSrv := &http.Server{
 		Addr:              addr,
-		Handler:           srv.Handler(),
+		Handler:           panelHosts(srv.Handler(), *panelHost, domain),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 	}
@@ -303,4 +313,63 @@ func emergencyRestore(opts openwrt.RestoreOptions) int {
 		fmt.Fprintf(os.Stderr, "restore: %v\n", err)
 		return 1
 	}
+}
+
+const dnsLabel = `[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?`
+
+var panelName = regexp.MustCompile("^" + dnsLabel + "([.]" + dnsLabel + ")*$")
+
+func panelHosts(next http.Handler, extra string, domain func() string) http.Handler {
+	normalize := func(name string) string {
+		name = strings.TrimSuffix(name, ".")
+		if len(name) > 253 || !panelName.MatchString(name) {
+			return ""
+		}
+		return strings.ToLower(name)
+	}
+	proxy := normalize(extra)
+	if extra != "" && proxy == "" {
+		log.Print("Ignoring invalid -panel-host: specify one DNS name without a port")
+	}
+	var mu sync.Mutex
+	var expires time.Time
+	var hostname, short, qualified string
+	matches := func(name string) bool {
+		if name == "" {
+			return false
+		}
+		if name == "localhost" || name == proxy {
+			return true
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Now().After(expires) {
+			raw, _ := os.Hostname()
+			hostname = normalize(raw)
+			short, _, _ = strings.Cut(hostname, ".")
+			if domain != nil {
+				qualified = normalize(short + "." + domain())
+			}
+			expires = time.Now().Add(5 * time.Second)
+		}
+		return name == hostname || name == short || name == qualified
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authority := r.Host
+		if !strings.Contains(authority, ":") || strings.HasSuffix(authority, "]") {
+			authority += ":0"
+		}
+		host, port, splitErr := net.SplitHostPort(authority)
+		_, portErr := strconv.ParseUint(port, 10, 16)
+		ip, _ := netip.ParseAddr(host)
+		allowed := ip.Is4() || matches(normalize(host))
+		if strings.HasPrefix(authority, "[") {
+			allowed = ip.Is6() && ip.Zone() == ""
+		}
+		if splitErr != nil || portErr != nil || !allowed {
+			http.Error(w, "Откройте панель по IP-адресу роутера\nOpen the panel by the router’s IP address", http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
